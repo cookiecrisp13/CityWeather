@@ -10,7 +10,11 @@ A three.js 3D map of Arlington's Rosslyn–Ballston corridor (Ballston, Clarendo
 |---|---|---|
 | ![rain](docs/rain.png) | ![snow](docs/snow.png) | ![night](docs/night.png) |
 
-## Run it
+## Open it
+
+Every push to `main` is published automatically by GitHub Actions to GitHub Pages: **https://cookiecrisp13.github.io/cityweather/** (once Pages is turned on under Settings → Pages → Source: GitHub Actions).
+
+## Run it locally
 
 Needs [Node.js](https://nodejs.org) 20 or newer.
 
