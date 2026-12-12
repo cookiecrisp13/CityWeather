@@ -335,10 +335,12 @@ function applyWeather(s) {
   skyUniforms.glow.value = day * (1 - overcast * 0.95);
 
   // lights
-  sun.intensity = (toonish ? 2.2 : look === 'photoreal' ? 3.6 : 2.8) * day * (1 - overcast * 0.8);
-  sun.color.copy(C('#fff4e5').lerp(C('#ffb070'), golden));
+  // sunny = clear sky in daytime: warmer, stronger sunlight for crisp warm light and deeper shadows
+  const sunny = day * Math.max(0, 1 - overcast * 1.4);
+  sun.intensity = ((toonish ? 2.2 : look === 'photoreal' ? 3.6 : 2.8) * (1 - overcast * 0.8) + sunny * (look === 'photoreal' ? 2.4 : 1.1)) * day;
+  sun.color.copy(C('#fff4e5').lerp(C('#ffc98a'), sunny * 0.85).lerp(C('#ffa860'), golden));
   sun.castShadow = sun.intensity > 0.3;
-  hemi.intensity = (look === 'photoreal' ? 0.32 : 0.45) + day * (toonish ? 1.3 : look === 'photoreal' ? 0.35 : 1.0) * (1 - overcast * 0.3) * (s.storm ? 0.45 : 1);
+  hemi.intensity = ((look === 'photoreal' ? 0.32 : 0.45) + day * (toonish ? 1.3 : look === 'photoreal' ? 0.35 : 1.0) * (1 - overcast * 0.3) * (s.storm ? 0.45 : 1)) * (1 - sunny * 0.25);
   hemi.color.copy(C('#5a6a9a').lerp(C('#cfe3ff'), day).lerp(C('#d0d4d8'), overcast * day));
   hemi.groundColor.copy(C('#1a1a22').lerp(C('#6b6a58'), day));
 
@@ -377,11 +379,11 @@ function applyWeather(s) {
   if (city.lamps) { city.lamps.visible = night > 0.3; city.lamps.material.opacity = Math.min(1, night * 1.3); }
   // photoreal: physically based sky + reflections from it when the sky is mostly clear
   const usePhysSky = look === 'photoreal' && overcast < 0.6;
-  physSky.visible = usePhysSky; sky.visible = !usePhysSky;
+  physSky.visible = false; sky.visible = true; // the gradient sky reads bluer on screen; the physical sky still lights reflections
   if (usePhysSky) {
     for (const k of [physSky, envSky]) {
       const u = k.material.uniforms;
-      u.sunPosition.value.copy(sunDir); u.turbidity.value = 3 + overcast * 8; u.rayleigh.value = day > 0.5 ? 1.2 : 2.5; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.85;
+      u.sunPosition.value.copy(sunDir); u.turbidity.value = 2 + overcast * 8; u.rayleigh.value = day > 0.5 ? 2 : 2.5; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.85;
     }
     if (envRT) envRT.dispose();
     envRT = pmrem.fromScene(envScene, 0.02);
