@@ -45,7 +45,7 @@ export function buildTerrain(data, heightAt) {
 // ---------- buildings ----------
 // Returns two geometries: walls (with UVs in meters for a window texture) and roofs.
 export function buildBuildings(data, heightAt) {
-  const walls = [], roofs = [];
+  const walls = [], wallsTall = [], roofs = [], gables = [];
   const rnd = seeded(42);
   for (const b of data.buildings) {
     const pts = b.p;
@@ -73,11 +73,62 @@ export function buildBuildings(data, heightAt) {
     geo.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
     geo.setAttribute('lit', new THREE.BufferAttribute(litArr, 1));
     const [caps, sides] = splitGroups(geo);
-    if (sides) walls.push(sides);
+    if (sides) (tall ? wallsTall : walls).push(sides);
     if (caps) roofs.push(caps);
     geo.dispose();
+    // pitched roofs on houses and other small, boxy buildings
+    if (b.m === 0 && b.h <= 13 && b.k !== 'roof' && b.k !== 'garage' && b.k !== 'shed') {
+      const gable = gableRoof(pts, base + b.h, r, g);
+      if (gable) gables.push(gable);
+    }
   }
-  return { walls: mergeGeometries(walls), roofs: mergeGeometries(roofs) };
+  return { walls: mergeGeometries(walls), wallsTall: mergeGeometries(wallsTall), roofs: mergeGeometries(roofs), gables: gables.length ? mergeGeometries(gables) : null };
+}
+
+// Smallest rectangle around a footprint (tries each edge direction).
+function minRect(pts) {
+  let best = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = Math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0]);
+    const c = Math.cos(-a), s = Math.sin(-a);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of pts) { const u = x * c - y * s, v = x * s + y * c; x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
+    const area = (x1 - x0) * (y1 - y0);
+    if (!best || area < best.area) {
+      const cu = (x0 + x1) / 2, cv = (y0 + y1) / 2, ci = Math.cos(a), si = Math.sin(a);
+      best = { area, angle: a, len: x1 - x0, wid: y1 - y0, cx: cu * ci - cv * si, cy: cu * si + cv * ci };
+    }
+  }
+  return best;
+}
+function polyArea(p) { let a = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); return Math.abs(a / 2); }
+
+function gableRoof(pts, top, r, g) {
+  const R = minRect(pts);
+  if (!R || R.area < 25 || R.area > 900) return null;
+  if (polyArea(pts) / R.area < 0.72) return null; // L-shapes etc. keep flat roofs
+  let { len: L, wid: W, angle } = R;
+  if (W > L) { [L, W] = [W, L]; angle += Math.PI / 2; }
+  const o = 0.4, hl = L / 2 + o, hw = W / 2 + o, rh = Math.min(5, W * 0.38);
+  const ridgeInset = g < 0.4 ? W * 0.35 : 0; // some hipped roofs, most gabled
+  const v = [
+    // two slopes
+    -hl, 0, -hw, hl, 0, -hw, hl - ridgeInset, rh, 0, -hl, 0, -hw, hl - ridgeInset, rh, 0, -hl + ridgeInset, rh, 0,
+    -hl, 0, hw, -hl + ridgeInset, rh, 0, hl - ridgeInset, rh, 0, -hl, 0, hw, hl - ridgeInset, rh, 0, hl, 0, hw,
+    // ends
+    hl, 0, -hw, hl, 0, hw, hl - ridgeInset, rh, 0,
+    -hl, 0, hw, -hl, 0, -hw, -hl + ridgeInset, rh, 0,
+  ];
+  for (let t = 0; t < v.length; t += 9) for (let k = 0; k < 3; k++) [v[t + 3 + k], v[t + 6 + k]] = [v[t + 6 + k], v[t + 3 + k]]; // outward winding
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  geo.rotateY(angle);
+  geo.translate(R.cx, top, -R.cy);
+  geo.computeVertexNormals();
+  const n = v.length / 3, tint = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { tint[i * 3] = r; tint[i * 3 + 1] = g; tint[i * 3 + 2] = 0; }
+  geo.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
+  return geo;
 }
 
 // ExtrudeGeometry is non-indexed with group 0 = caps, group 1 = sides.

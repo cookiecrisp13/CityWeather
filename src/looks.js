@@ -13,6 +13,20 @@ export const LOOKS = {
     ground: '#8b8c80', groundGreen: '#6f8a52', roadMajor: '#3b3e43', roadMinor: '#4b4e53', walk: '#b6aea2', water: '#3d6b88',
     crownSummer: '#3f6b35', crownWinter: '#6e6650', trunk: '#4e3b2b', walls: REAL_WALLS, tall: REAL_TALL, roofs: REAL_ROOFS,
   },
+  // mockup: more realistic
+  photoreal: {
+    ground: '#6c7558', groundGreen: '#557a3c', roadMajor: '#2e3033', roadMinor: '#3b3d40', walk: '#9c968c', water: '#2f5a75',
+    crownSummer: '#3a5e2e', crownWinter: '#5e5845', trunk: '#3f3024', walls: ['#9a5a45', '#86493a', '#b49c80', '#c8bca8', '#d6cfc0', '#8f8476', '#a8644c', '#ddd8cc'],
+    tall: ['#6f8597', '#7f93a3', '#56697a', '#9aa8b4', '#b8c0c6', '#5d7486'], roofs: ['#6a6b6d', '#5b5c5e', '#7a7874', '#4f5153', '#857e75'],
+    gables: ['#4a4644', '#5a4a40', '#3e4247', '#6b5446', '#55504a'],
+  },
+  // mockup: chunky cartoon town
+  cartoon: {
+    ground: '#7ed957', groundGreen: '#4cc94a', roadMajor: '#5b5f73', roadMinor: '#6f7389', walk: '#ffe7b0', water: '#2fb6ff',
+    crownSummer: '#36c24a', crownWinter: '#ff9f2e', trunk: '#9a5b2e', walls: ['#ff8fb1', '#ffd166', '#7ae0c8', '#b49cff', '#ffb26b', '#8ed1ff', '#f6f0d8', '#c7f27a'],
+    tall: ['#9fd6ff', '#c9b8ff', '#ffe08a', '#a8f0d8'], roofs: ['#e8504a', '#7a5af5', '#ff8a2e', '#2bb3a3', '#e04f9b'],
+    gables: ['#e8504a', '#c2410c', '#7a5af5', '#2bb3a3', '#d94f8a', '#8b5e3c'],
+  },
   stylized: {
     ground: '#b9df8f', groundGreen: '#7cc95c', roadMajor: '#6b7280', roadMinor: '#8a909b', walk: '#f3e9d2', water: '#4fb3e8',
     crownSummer: '#4caf50', crownWinter: '#d9a441', trunk: '#8d6e63', walls: PASTEL_WALLS, tall: PASTEL_TALL, roofs: PASTEL_ROOFS,
@@ -29,9 +43,10 @@ export function paintBuildings(geo, look, roofs) {
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const r = tint.getX(i), g = tint.getY(i), tall = tint.getZ(i);
-    if (roofs) c.copy(pick(L.roofs, look === 'stylized' ? g : r));
+    if (roofs === 'gables') c.copy(pick(L.gables || L.roofs, r));
+    else if (roofs) c.copy(pick(L.roofs, look === 'stylized' || look === 'cartoon' ? g : r));
     else c.copy(pick(tall ? L.tall : L.walls, r));
-    if (look === 'realistic') c.multiplyScalar(0.88 + g * 0.24);
+    if (look === 'realistic' || look === 'photoreal') c.multiplyScalar(0.88 + g * 0.24);
     col.setXYZ(i, c.r, c.g, c.b);
   }
   col.needsUpdate = true;
