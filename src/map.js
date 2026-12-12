@@ -27,9 +27,9 @@ function seeded(seed) {
 // ---------- terrain ----------
 export function buildTerrain(data, heightAt) {
   const { xmin, ymin, xmax, ymax } = data.extent;
-  const pad = 6000; // extend the ground past the data so the horizon isn't a cliff
+  const pad = data.ortho ? 0 : 6000; // extend the ground past the data so the horizon isn't a cliff
   const w = xmax - xmin + pad * 2, d = ymax - ymin + pad * 2;
-  const geo = new THREE.PlaneGeometry(w, d, 160, 90);
+  const geo = new THREE.PlaneGeometry(w, d, data.ortho ? 96 : 160, data.ortho ? 96 : 90);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const cx = (xmin + xmax) / 2, cy = (ymin + ymax) / 2;
@@ -39,7 +39,18 @@ export function buildTerrain(data, heightAt) {
     pos.setXYZ(i, x, heightAt(cxl, cyl) - 0.05, -y);
   }
   geo.computeVertexNormals();
+  if (data.ortho) setOrthoUV(geo, data.ortho);
   return geo;
+}
+
+// UVs that drape the aerial photo by world position (photo covers data.ortho extent).
+export function setOrthoUV(geo, o) {
+  const pos = geo.attributes.position, uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uv[i * 2] = (pos.getX(i) - o.xmin) / (o.xmax - o.xmin);
+    uv[i * 2 + 1] = (-pos.getZ(i) - o.ymin) / (o.ymax - o.ymin);
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
 // ---------- buildings ----------
@@ -54,7 +65,13 @@ export function buildBuildings(data, heightAt) {
     let base = Infinity;
     for (const [x, y] of pts) base = Math.min(base, heightAt(x, y));
     const sink = b.m > 0 ? 0 : 3; // push walls into sloped ground
-    const depth = Math.max(1, b.h - b.m) + sink;
+    // pitched roofs on houses and other small, boxy buildings
+    let gable = null;
+    if (b.m === 0 && b.h <= 13 && b.h >= 3 && b.k !== 'roof' && b.k !== 'garage' && b.k !== 'shed' && b.k !== 'commercial') {
+      gable = gableFrame(pts, data.measured ? b.h : null);
+    }
+    const wallTop = gable && data.measured ? b.h - gable.rh : b.h; // measured height = top of the roof
+    const depth = Math.max(1, wallTop - b.m) + sink;
     let geo;
     try {
       geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
@@ -76,11 +93,7 @@ export function buildBuildings(data, heightAt) {
     if (sides) (tall ? wallsTall : walls).push(sides);
     if (caps) roofs.push(caps);
     geo.dispose();
-    // pitched roofs on houses and other small, boxy buildings
-    if (b.m === 0 && b.h <= 13 && b.k !== 'roof' && b.k !== 'garage' && b.k !== 'shed') {
-      const gable = gableRoof(pts, base + b.h, r, g);
-      if (gable) gables.push(gable);
-    }
+    if (gable) gables.push(gableRoof(gable, base + wallTop, r, g, data.ortho));
   }
   return { walls: mergeGeometries(walls), wallsTall: mergeGeometries(wallsTall), roofs: mergeGeometries(roofs), gables: gables.length ? mergeGeometries(gables) : null };
 }
@@ -103,13 +116,20 @@ function minRect(pts) {
 }
 function polyArea(p) { let a = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]); return Math.abs(a / 2); }
 
-function gableRoof(pts, top, r, g) {
+function gableFrame(pts, measuredH) {
   const R = minRect(pts);
   if (!R || R.area < 25 || R.area > 900) return null;
   if (polyArea(pts) / R.area < 0.72) return null; // L-shapes etc. keep flat roofs
   let { len: L, wid: W, angle } = R;
   if (W > L) { [L, W] = [W, L]; angle += Math.PI / 2; }
-  const o = 0.4, hl = L / 2 + o, hw = W / 2 + o, rh = Math.min(5, W * 0.38);
+  let rh = Math.min(5, W * 0.38);
+  if (measuredH) rh = Math.min(rh, measuredH * 0.4);
+  return { L, W, angle, rh, cx: R.cx, cy: R.cy };
+}
+
+function gableRoof(fr, top, r, g, ortho) {
+  const { L, W, angle, rh } = fr, R = fr;
+  const o = 0.4, hl = L / 2 + o, hw = W / 2 + o;
   const ridgeInset = g < 0.4 ? W * 0.35 : 0; // some hipped roofs, most gabled
   const v = [
     // two slopes
@@ -128,6 +148,7 @@ function gableRoof(pts, top, r, g) {
   const n = v.length / 3, tint = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { tint[i * 3] = r; tint[i * 3 + 1] = g; tint[i * 3 + 2] = 0; }
   geo.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
+  if (ortho) setOrthoUV(geo, ortho); else geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
   return geo;
 }
 
@@ -224,7 +245,7 @@ function flatShape(pts, heightAt, lift) {
 // OSM-mapped trees plus trees scattered through parks and woods.
 export function treePositions(data, heightAt) {
   const rnd = seeded(7), out = [];
-  for (const [x, y] of data.trees) out.push([x, heightAt(x, y), -y, 0.8 + rnd() * 0.5]);
+  for (const [x, y, s] of data.trees) out.push([x, heightAt(x, y), -y, s ?? 0.8 + rnd() * 0.5]);
   for (const a of data.areas) {
     if (!['park', 'wood', 'forest', 'garden', 'cemetery', 'recreation_ground', 'scrub'].includes(a.k)) continue;
     let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;

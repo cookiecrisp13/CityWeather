@@ -34,6 +34,7 @@ For an always-on copy on your home network: `npm start` builds it and serves it 
 - **Moving around**: drag to move the map, right-drag (or Shift-drag) to rotate and tilt, scroll to zoom. On a phone, one finger moves and two fingers zoom and rotate. **Orient north** (top right) turns the view so north is up, and its needle always shows which way north is.
 - **Try other weather**: preview rain, storm, snow, fog or night no matter what it's doing outside.
 - URL options: `?look=stylized`, `?view=Rosslyn`, `?preset=snow`, `?hour=14` (force the time of day).
+- **High-detail test area**: `?area=tj` shows the blocks around Thomas Jefferson Middle School built from Arlington County data: measured building heights, the 2024 3-inch aerial photo on the ground and roofs, trees from the county canopy survey, and real street-light positions. Rebuild it with `tools/fetch-county.sh tj -77.1005 38.8658 -77.0921 38.8742 && node tools/build-county.mjs tj`.
 
 Weather refreshes every 10 minutes.
 

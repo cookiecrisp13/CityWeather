@@ -72,14 +72,15 @@ const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
 const post = {};
 
 // ---------- state ----------
-const state = { look: ['stylized', ...MOCKUPS].includes(params.get('look')) ? params.get('look') : 'realistic', hour: 0, presetName: params.get('preset') || 'live', weather: null, current: null };
+const state = { look: ['stylized', ...MOCKUPS].includes(params.get('look')) ? params.get('look') : params.get('area') ? 'photoreal' : 'realistic', hour: 0, presetName: params.get('preset') || 'live', weather: null, current: null };
 const windUniforms = { uTime: { value: 0 }, uWindVec: { value: new THREE.Vector2() } };
 let city, heightAt, data, precip, clouds, lightning, edges;
 const matsByLook = {};
 
 // ---------- build the city ----------
 async function init() {
-  data = await (await fetch('./data/corridor.json')).json();
+  const AREA = params.get('area'); // e.g. ?area=tj loads a high-detail county-data test area
+  data = await (await fetch(AREA ? `./data/${AREA}.json` : './data/corridor.json')).json();
   heightAt = makeTerrainSampler(data);
   const project = (lat, lon) => [(lon - data.origin.lon) * Math.cos(data.origin.lat * Math.PI / 180) * 111320, (lat - data.origin.lat) * 110540];
 
@@ -130,7 +131,7 @@ async function init() {
   lightning = new Lightning(scene);
 
   // camera viewpoints
-  const views = {
+  let views = {
     Overview: { at: [38.8885, -77.093], dist: 3300, dir: [-0.25, 0.85, 1] },
     Ballston: { at: [38.8818, -77.1115], dist: 650, dir: [0.6, 0.55, 1] },
     Clarendon: { at: [38.8868, -77.0953], dist: 600, dir: [-0.5, 0.5, 1] },
@@ -139,9 +140,15 @@ async function init() {
     'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 520, dir: [0.15, 0.6, 1], label: 'Thomas Jefferson MS' },
     'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25], noLabel: true },
   };
+  if (data.ortho) views = {
+    Overview: { at: [data.origin.lat, data.origin.lon], dist: 1100, dir: [0, 0.9, 0.7] },
+    'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 330, dir: [0.25, 0.55, 1], label: 'Thomas Jefferson MS' },
+    'Close up': { at: [38.8693, -77.0975], dist: 140, dir: [-0.6, 0.35, 1], noLabel: true },
+    'From the fields': { at: [38.8702, -77.0962], dist: 230, dir: [1, 0.07, 0.05], noLabel: true },
+  };
   for (const [name, v] of Object.entries(views)) {
     const [x, y] = project(...v.at);
-    const target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : 0), -y);
+    const target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : name === 'From the fields' ? 12 : 0), -y);
     const dir = new THREE.Vector3(...v.dir).normalize();
     v.target = target; v.pos = target.clone().addScaledVector(dir, v.dist);
     const b = document.createElement('button'); b.textContent = name; b.onclick = () => flyTo(v);
@@ -156,6 +163,7 @@ async function init() {
   const start = views[params.get('view')] || views.Overview;
   camera.position.copy(start.pos); controls.target.copy(start.target);
 
+  if (data.ortho) setupAerial();
   applyLook(state.look);
   setupUI();
   $('loading').classList.add('done');
@@ -174,6 +182,44 @@ async function init() {
   $('t-slider').max = Math.min(24, state.weather.hours.length);
   updateWeather();
   setInterval(async () => { try { state.weather = await fetchWeather(); updateWeather(); } catch {} }, 10 * 60 * 1000);
+}
+
+// High-detail area: drape the county's aerial photo on the ground and roofs (photoreal look),
+// hide our own drawn roads/parks (the photo has them), and add the county's street lights.
+function setupAerial() {
+  const o = data.ortho, M = matsByLook.photoreal;
+  const tex = new THREE.TextureLoader().load(o.url, () => { roofTex.needsUpdate = true; });
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const roofTex = tex.clone(); roofTex.needsUpdate = false; // roof caps have UVs in meters: map meters → photo
+  roofTex.repeat.set(1 / (o.xmax - o.xmin), 1 / (o.ymax - o.ymin));
+  roofTex.offset.set(-o.xmin / (o.xmax - o.xmin), -o.ymin / (o.ymax - o.ymin));
+  M.ground.map = tex; M.gables.map = tex; M.roofs.map = roofTex;
+  M.gables.vertexColors = false; M.roofs.vertexColors = false; M.gables.color.set('#ffffff'); M.roofs.color.set('#ffffff');
+  M.ground.roughness = 0.95;
+  LOOKS.photoreal = { ...LOOKS.photoreal, ground: '#ffffff' };
+  for (const k of ['ground', 'gables', 'roofs']) M[k].needsUpdate = true;
+  state.aerial = true;
+  // plain ground beyond the photo, fading into the haze
+  const e = data.extent, surround = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#5f6650', roughness: 1 }));
+  surround.position.set((e.xmin + e.xmax) / 2, Math.min(...data.elevation.h) - Math.max(...data.elevation.h) * 0 - 0.6 - (Math.min(...data.elevation.h) - Math.min(...data.elevation.h)), -(e.ymin + e.ymax) / 2);
+  surround.position.y = -0.6; surround.receiveShadow = true; scene.add(surround); city.surround = surround;
+  // winter: bare deciduous crowns (see-through twigs), with some evergreens mixed in
+  const twig = document.createElement('canvas'); twig.width = twig.height = 128; const tg = twig.getContext('2d');
+  tg.fillStyle = '#000'; tg.fillRect(0, 0, 128, 128); tg.strokeStyle = '#fff';
+  for (let i = 0; i < 260; i++) { tg.lineWidth = 0.6 + Math.random() * 1.6; tg.beginPath(); const x = Math.random() * 128, y = Math.random() * 128, a = Math.random() * 6.28, l = 6 + Math.random() * 18; tg.moveTo(x, y); tg.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); tg.stroke(); }
+  state.twigMap = new THREE.CanvasTexture(twig);
+  const col = new THREE.Color(), n = city.crown.count;
+  for (let i = 0; i < n; i++) { const ever = (i * 2654435761 >>> 0) % 100 < 22; city.crown.setColorAt(i, ever ? col.set('#2f4a2a') : col.set('#ffffff')); }
+  city.crown.instanceColor.needsUpdate = true;
+  // street lights: small glowing heads, visible at night
+  const pts = new Float32Array(data.lights.length * 3);
+  data.lights.forEach(([x, y, h], i) => pts.set([x, heightAt(x, y) + h, -y], i * 3));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+  const c = document.createElement('canvas'); c.width = c.height = 64; const cx = c.getContext('2d');
+  const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,230,180,1)'); gr.addColorStop(0.25, 'rgba(255,200,120,0.6)'); gr.addColorStop(1, 'rgba(255,180,90,0)');
+  cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+  city.lamps = new THREE.Points(g, new THREE.PointsMaterial({ size: 5, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
+  scene.add(city.lamps);
 }
 
 let fly = null;
@@ -201,6 +247,8 @@ function applyLook(look) {
   paintBuildings(city.wallsTall.geometry, look, false);
   paintBuildings(city.roofs.geometry, look, true);
   if (city.gables) { paintBuildings(city.gables.geometry, look, 'gables'); city.gables.visible = MOCKUPS.includes(look); }
+  const photoGround = state.aerial && look === 'photoreal';
+  for (const k of ['green', 'roadMajor', 'roadMinor', 'walk', 'water']) if (city[k]) city[k].visible = !photoGround;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   scene.environment = null;
   if (look === 'photoreal' && !post.photoreal) post.photoreal = makePhotorealComposer(renderer, scene, camera);
@@ -212,7 +260,7 @@ function applyLook(look) {
     scene.add(edges);
   }
   if (edges) edges.visible = look === 'stylized';
-  renderer.toneMappingExposure = look === 'stylized' ? 1.05 : look === 'photoreal' ? 0.8 : 1;
+  renderer.toneMappingExposure = look === 'stylized' ? 1.05 : look === 'photoreal' ? 0.7 : 1;
   sun.shadow.radius = look === 'stylized' ? 1 : 3;
   document.querySelectorAll('#style-seg button').forEach(b => b.classList.toggle('on', b.dataset.style === look));
   if (state.current) applyWeather(state.current);
@@ -283,7 +331,7 @@ function applyWeather(s) {
   sun.intensity = (toonish ? 2.2 : look === 'photoreal' ? 3.6 : 2.8) * day * (1 - overcast * 0.8);
   sun.color.copy(C('#fff4e5').lerp(C('#ffb070'), golden));
   sun.castShadow = sun.intensity > 0.3;
-  hemi.intensity = (look === 'photoreal' ? 0.2 : 0.45) + day * (toonish ? 1.3 : look === 'photoreal' ? 0.35 : 1.0) * (1 - overcast * 0.3) * (s.storm ? 0.45 : 1);
+  hemi.intensity = (look === 'photoreal' ? 0.32 : 0.45) + day * (toonish ? 1.3 : look === 'photoreal' ? 0.35 : 1.0) * (1 - overcast * 0.3) * (s.storm ? 0.45 : 1);
   hemi.color.copy(C('#5a6a9a').lerp(C('#cfe3ff'), day).lerp(C('#d0d4d8'), overcast * day));
   hemi.groundColor.copy(C('#1a1a22').lerp(C('#6b6a58'), day));
 
@@ -314,7 +362,11 @@ function applyWeather(s) {
   const month = s.time.getMonth();
   const winter = month <= 2 || month >= 10;
   M.crown.color.copy(C(winter ? L.crownWinter : L.crownSummer)).lerp(white, snow * 0.6);
+  if (state.twigMap && look === 'photoreal') {
+    const bare = winter; M.crown.alphaMap = bare ? state.twigMap : null; M.crown.alphaTest = bare ? 0.5 : 0; M.crown.side = bare ? THREE.DoubleSide : THREE.FrontSide; M.crown.needsUpdate = true;
+  }
   state.storm = s.storm;
+  if (city.lamps) { city.lamps.visible = night > 0.3; city.lamps.material.opacity = Math.min(1, night * 1.3); }
   // photoreal: physically based sky + reflections from it when the sky is mostly clear
   const usePhysSky = look === 'photoreal' && overcast < 0.6;
   physSky.visible = usePhysSky; sky.visible = !usePhysSky;

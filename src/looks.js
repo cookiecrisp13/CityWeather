@@ -16,7 +16,7 @@ export const LOOKS = {
   // mockup: more realistic
   photoreal: {
     ground: '#6c7558', groundGreen: '#557a3c', roadMajor: '#2e3033', roadMinor: '#3b3d40', walk: '#9c968c', water: '#2f5a75',
-    crownSummer: '#3a5e2e', crownWinter: '#5e5845', trunk: '#3f3024', walls: ['#9a5a45', '#86493a', '#b49c80', '#c8bca8', '#d6cfc0', '#8f8476', '#a8644c', '#ddd8cc'],
+    crownSummer: '#3a5e2e', crownWinter: '#4f4338', trunk: '#3f3024', walls: ['#9a5a45', '#e8e4da', '#b49c80', '#c8bca8', '#d6cfc0', '#9aa0a3', '#a8644c', '#f0ede6', '#c9c2b4', '#7d8a8f'],
     tall: ['#6f8597', '#7f93a3', '#56697a', '#9aa8b4', '#b8c0c6', '#5d7486'], roofs: ['#6a6b6d', '#5b5c5e', '#7a7874', '#4f5153', '#857e75'],
     gables: ['#4a4644', '#5a4a40', '#3e4247', '#6b5446', '#55504a'],
   },
@@ -46,7 +46,8 @@ export function paintBuildings(geo, look, roofs) {
     if (roofs === 'gables') c.copy(pick(L.gables || L.roofs, r));
     else if (roofs) c.copy(pick(L.roofs, look === 'stylized' || look === 'cartoon' ? g : r));
     else c.copy(pick(tall ? L.tall : L.walls, r));
-    if (look === 'realistic' || look === 'photoreal') c.multiplyScalar(0.88 + g * 0.24);
+    if (look === 'realistic') c.multiplyScalar(0.88 + g * 0.24);
+    if (look === 'photoreal') c.multiplyScalar(0.72 + g * 0.2);
     col.setXYZ(i, c.r, c.g, c.b);
   }
   col.needsUpdate = true;
