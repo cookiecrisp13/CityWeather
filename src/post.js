@@ -12,7 +12,7 @@ export function makePhotorealComposer(renderer, scene, camera) {
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
-  const ao = new GTAOPass(scene, camera, size.x, size.y);
+  const ao = new GTAOPass(scene, camera, size.x / 2, size.y / 2); // half resolution keeps it cheap
   ao.updateGtaoMaterial({ radius: 6, distanceExponent: 1.5, thickness: 4, scale: 1.2 });
   ao.blendIntensity = 0.85;
   composer.addPass(ao);

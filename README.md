@@ -34,21 +34,30 @@ For an always-on copy on your home network: `npm start` builds it and serves it 
 - **Moving around**: drag to move the map, right-drag (or Shift-drag) to rotate and tilt, scroll to zoom. On a phone, one finger moves and two fingers zoom and rotate. **Orient north** (top right) turns the view so north is up, and its needle always shows which way north is.
 - **Try other weather**: preview rain, storm, snow, fog or night no matter what it's doing outside.
 - URL options: `?look=stylized`, `?view=Rosslyn`, `?preset=snow`, `?hour=14` (force the time of day).
-- **High-detail test area**: `?area=tj` shows the blocks around Thomas Jefferson Middle School built from Arlington County data: measured building heights, the 2024 3-inch aerial photo on the ground and roofs, trees from the county canopy survey, and real street-light positions. Rebuild it with `tools/fetch-county.sh tj -77.1005 38.8658 -77.0921 38.8742 && node tools/build-county.mjs tj`.
 
 Weather refreshes every 10 minutes.
 
 ## Data (all free, no API keys)
 
+- **Realistic look**: Arlington County open GIS data: measured heights for every building roof section, the county's 2024 3-inch aerial photo (draped on the ground and roofs), trees from the 2023 tree-canopy survey and park tree inventory, and real street-light positions. The photo streams in ~350 m tiles: a low-detail overview covers everything, sharp tiles load near the camera.
+
 - **Map**: OpenStreetMap buildings, roads, parks and trees, baked into `public/data/corridor.json`.
 - **Terrain**: Copernicus DEM heights via the Open-Meteo elevation API.
 - **Weather**: [Open-Meteo](https://open-meteo.com) for current conditions and the hourly forecast; if it's unavailable the app switches to the [National Weather Service API](https://www.weather.gov/documentation/services-web-api) alone. NWS also supplies alerts and forecast wording.
 
-To re-download the map (for example to change the area in `tools/bbox.json`): `npm run fetch-map`.
+To re-download everything for the area in `tools/bbox.json`:
+
+```bash
+npm run fetch-map                                   # OpenStreetMap roads/parks + terrain → public/data/corridor.json
+tools/fetch-county.sh full -77.121 38.866 -77.063 38.901   # county buildings, trees, lights
+tools/fetch-ortho-tiles.sh                          # aerial photo tiles → public/data/ortho/
+node tools/build-full.mjs                           # → public/data/city.json
+```
 
 ## Code
 
-- `src/map.js`: turns map data into terrain, buildings, roads, parks and trees
+- `src/map.js`: turns map data into terrain, buildings, roofs, roads, parks and trees
+- `src/tiles.js`: streams the aerial photo tiles near the camera
 - `src/looks.js`: the realistic and stylized materials and colors
 - `src/weather.js`: fetching and normalizing weather, presets, advice text
 - `src/effects.js`: rain, snow, clouds and lightning

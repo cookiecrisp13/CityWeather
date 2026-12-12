@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { makeTerrainSampler, buildTerrain, buildBuildings, buildRoads, buildAreas, treePositions } from './map.js';
+import { makeTerrainSampler, buildTerrain, buildBuildings, buildRoads, buildAreas, treePositions, tileKeyFn } from './map.js';
+import { PhotoTiles } from './tiles.js';
 import { LOOKS, paintBuildings, windowTextures, toonGradient, makeMaterials, addSway, addWindowGlow } from './looks.js';
 import { Precipitation, Clouds, Lightning } from './effects.js';
 import { fetchWeather, preset, advice, compass, toState, LAT, LON } from './weather.js';
@@ -10,7 +11,7 @@ import { photorealMaterials, cartoonMaterials } from './looks2.js';
 import { makePhotorealComposer, makeInkRenderer } from './post.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-const MOCKUPS = ['photoreal', 'cartoon']; // preview looks, reachable with ?look=photoreal or ?look=cartoon
+const MOCKUPS = ['cartoon']; // preview looks, reachable with ?look=cartoon ('realistic' = the older drawn look)
 
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -72,26 +73,26 @@ const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
 const post = {};
 
 // ---------- state ----------
-const state = { look: ['stylized', ...MOCKUPS].includes(params.get('look')) ? params.get('look') : params.get('area') ? 'photoreal' : 'realistic', hour: 0, presetName: params.get('preset') || 'live', weather: null, current: null };
+const state = { noAO: params.has('noao'), look: ['stylized', 'realistic', ...MOCKUPS].includes(params.get('look')) ? params.get('look') : 'photoreal', hour: 0, presetName: params.get('preset') || 'live', weather: null, current: null };
 const windUniforms = { uTime: { value: 0 }, uWindVec: { value: new THREE.Vector2() } };
 let city, heightAt, data, precip, clouds, lightning, edges;
 const matsByLook = {};
 
 // ---------- build the city ----------
 async function init() {
-  const AREA = params.get('area'); // e.g. ?area=tj loads a high-detail county-data test area
-  data = await (await fetch(AREA ? `./data/${AREA}.json` : './data/corridor.json')).json();
+  // city.json = county data + aerial tiles; ?data=corridor loads the older OpenStreetMap-only map
+  data = await (await fetch(`./data/${params.get('data') || 'city'}.json`)).json();
   heightAt = makeTerrainSampler(data);
   const project = (lat, lon) => [(lon - data.origin.lon) * Math.cos(data.origin.lat * Math.PI / 180) * 111320, (lat - data.origin.lat) * 110540];
 
   const tex = windowTextures(), gradient = toonGradient();
-  for (const look of ['realistic', 'stylized']) { const M = makeMaterials(look, tex, gradient); M.wallsTall = M.walls; M.gables = M.roofs; matsByLook[look] = M; }
+  for (const look of ['realistic', 'stylized']) { const M = makeMaterials(look, tex, gradient); M.wallsTall = M.walls; matsByLook[look] = M; }
   matsByLook.photoreal = photorealMaterials();
   matsByLook.cartoon = cartoonMaterials();
   for (const M of Object.values(matsByLook)) { addSway(M.crown, windUniforms); addWindowGlow(M.walls); if (M.wallsTall !== M.walls) addWindowGlow(M.wallsTall); }
 
   const terrain = buildTerrain(data, heightAt);
-  const { walls, wallsTall, roofs, gables } = buildBuildings(data, heightAt);
+  const { walls, wallsTall, roofs } = buildBuildings(data, heightAt);
   const roads = buildRoads(data, heightAt);
   const areas = buildAreas(data, heightAt);
   const trees = treePositions(data, heightAt);
@@ -107,24 +108,38 @@ async function init() {
   add('green', areas.green);
   add('water', areas.water);
   add('roadMajor', roads.major); add('roadMinor', roads.minor); add('walk', roads.walk);
-  add('walls', walls, true); add('wallsTall', wallsTall, true); add('roofs', roofs, true); add('gables', gables, true);
+  add('walls', walls, true); add('wallsTall', wallsTall, true);
+  city.roofMeshes = roofs.map(({ key, geo }) => {
+    const m = new THREE.Mesh(geo, matsByLook[state.look].roofs); m.castShadow = true; m.receiveShadow = true; m.userData.key = key;
+    scene.add(m); return m;
+  });
 
   // trees as two instanced meshes (trunk + crown)
   const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 3, 5).translate(0, 1.5, 0);
   const crownReal = new THREE.IcosahedronGeometry(3.2, 1).scale(1, 1.15, 1).translate(0, 6, 0);
   const crownToon = new THREE.ConeGeometry(3.2, 7, 7).translate(0, 6.2, 0);
   const blob = (r, x, y, z) => new THREE.IcosahedronGeometry(r, 1).translate(x, y, z);
-  const crownPhoto = mergeGeometries([blob(2.6, 0, 6.2, 0), blob(2.0, 1.6, 5.2, 0.6), blob(2.1, -1.4, 5.4, -0.8), blob(1.8, 0.2, 7.6, 0.3)]);
+  const crownPhoto = new THREE.IcosahedronGeometry(3.0, 1).scale(1.05, 1.1, 1).translate(0, 6.1, 0); // light enough for 100k trees
   const crownCartoon = new THREE.IcosahedronGeometry(3.6, 3).translate(0, 6.6, 0);
   city.crownGeo = { realistic: crownReal, stylized: crownToon, photoreal: crownPhoto, cartoon: crownCartoon };
-  city.trunk = new THREE.InstancedMesh(trunkGeo, matsByLook[state.look].trunk, trees.length);
-  city.crown = new THREE.InstancedMesh(city.crownGeo[state.look], matsByLook[state.look].crown, trees.length);
-  const d = new THREE.Object3D();
-  trees.forEach(([x, y, z, s], i) => {
-    d.position.set(x, y, z); d.scale.setScalar(s); d.rotation.y = i; d.updateMatrix();
-    city.trunk.setMatrixAt(i, d.matrix); city.crown.setMatrixAt(i, d.matrix);
+  // trees are grouped by photo tile so far-away groups can be skipped
+  const keyOf = tileKeyFn(data), groups = new Map();
+  for (const t of trees) { const k = keyOf(t[0], -t[2]); (groups.get(k) || groups.set(k, []).get(k)).push(t); }
+  const d = new THREE.Object3D(), col = new THREE.Color();
+  city.treeGroups = [...groups.values()].map(list => {
+    const trunk = new THREE.InstancedMesh(trunkGeo, matsByLook[state.look].trunk, list.length);
+    const crown = new THREE.InstancedMesh(city.crownGeo[state.look], matsByLook[state.look].crown, list.length);
+    let cx = 0, cz = 0;
+    list.forEach(([x, y, z, s], i) => {
+      d.position.set(x, y, z); d.scale.setScalar(s); d.rotation.y = x * 7.1 + z; d.updateMatrix();
+      trunk.setMatrixAt(i, d.matrix); crown.setMatrixAt(i, d.matrix);
+      const ever = ((Math.abs(x * 13.7 + z * 7.3) * 1000) | 0) % 100 < 22; // some evergreens
+      crown.setColorAt(i, ever ? col.set('#2f4a2a') : col.set('#ffffff'));
+      cx += x / list.length; cz += z / list.length;
+    });
+    crown.castShadow = true; for (const m of [trunk, crown]) { m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
+    return { trunk, crown, cx, cz };
   });
-  for (const m of [city.trunk, city.crown]) { m.castShadow = true; m.receiveShadow = true; scene.add(m); }
 
   precip = new Precipitation(scene);
   clouds = new Clouds(scene, data.extent);
@@ -140,15 +155,9 @@ async function init() {
     'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 520, dir: [0.15, 0.6, 1], label: 'Thomas Jefferson MS' },
     'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25], noLabel: true },
   };
-  if (data.ortho) views = {
-    Overview: { at: [data.origin.lat, data.origin.lon], dist: 1100, dir: [0, 0.9, 0.7] },
-    'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 330, dir: [0.25, 0.55, 1], label: 'Thomas Jefferson MS' },
-    'Close up': { at: [38.8693, -77.0975], dist: 140, dir: [-0.6, 0.35, 1], noLabel: true },
-    'From the fields': { at: [38.8702, -77.0962], dist: 230, dir: [1, 0.07, 0.05], noLabel: true },
-  };
   for (const [name, v] of Object.entries(views)) {
     const [x, y] = project(...v.at);
-    const target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : name === 'From the fields' ? 12 : 0), -y);
+    const target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : 0), -y);
     const dir = new THREE.Vector3(...v.dir).normalize();
     v.target = target; v.pos = target.clone().addScaledVector(dir, v.dist);
     const b = document.createElement('button'); b.textContent = name; b.onclick = () => flyTo(v);
@@ -163,7 +172,7 @@ async function init() {
   const start = views[params.get('view')] || views.Overview;
   camera.position.copy(start.pos); controls.target.copy(start.target);
 
-  if (data.ortho) setupAerial();
+  setupExtras();
   applyLook(state.look);
   setupUI();
   $('loading').classList.add('done');
@@ -184,42 +193,30 @@ async function init() {
   setInterval(async () => { try { state.weather = await fetchWeather(); updateWeather(); } catch {} }, 10 * 60 * 1000);
 }
 
-// High-detail area: drape the county's aerial photo on the ground and roofs (photoreal look),
-// hide our own drawn roads/parks (the photo has them), and add the county's street lights.
-function setupAerial() {
-  const o = data.ortho, M = matsByLook.photoreal;
-  const tex = new THREE.TextureLoader().load(o.url, () => { roofTex.needsUpdate = true; });
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const roofTex = tex.clone(); roofTex.needsUpdate = false; // roof caps have UVs in meters: map meters → photo
-  roofTex.repeat.set(1 / (o.xmax - o.xmin), 1 / (o.ymax - o.ymin));
-  roofTex.offset.set(-o.xmin / (o.xmax - o.xmin), -o.ymin / (o.ymax - o.ymin));
-  M.ground.map = tex; M.gables.map = tex; M.roofs.map = roofTex;
-  M.gables.vertexColors = false; M.roofs.vertexColors = false; M.gables.color.set('#ffffff'); M.roofs.color.set('#ffffff');
-  M.ground.roughness = 0.95;
-  LOOKS.photoreal = { ...LOOKS.photoreal, ground: '#ffffff' };
-  for (const k of ['ground', 'gables', 'roofs']) M[k].needsUpdate = true;
-  state.aerial = true;
-  // plain ground beyond the photo, fading into the haze
-  const e = data.extent, surround = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#5f6650', roughness: 1 }));
-  surround.position.set((e.xmin + e.xmax) / 2, Math.min(...data.elevation.h) - Math.max(...data.elevation.h) * 0 - 0.6 - (Math.min(...data.elevation.h) - Math.min(...data.elevation.h)), -(e.ymin + e.ymax) / 2);
-  surround.position.y = -0.6; surround.receiveShadow = true; scene.add(surround); city.surround = surround;
-  // winter: bare deciduous crowns (see-through twigs), with some evergreens mixed in
+// Aerial photo streaming (when the map has tiles), winter tree twigs, plain ground past the map edge,
+// and the county's street lights.
+function setupExtras() {
+  if (data.ortho?.tiles) {
+    city.tiles = new PhotoTiles({ renderer, scene, data, heightAt, groundMaterial: matsByLook.photoreal.ground });
+    LOOKS.photoreal = { ...LOOKS.photoreal, ground: '#ffffff' };
+    const e = data.extent, surround = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#5f6650', roughness: 1 }));
+    surround.position.set((e.xmin + e.xmax) / 2, -0.6, -(e.ymin + e.ymax) / 2); surround.receiveShadow = true;
+    scene.add(surround); city.surround = surround;
+  }
   const twig = document.createElement('canvas'); twig.width = twig.height = 128; const tg = twig.getContext('2d');
   tg.fillStyle = '#000'; tg.fillRect(0, 0, 128, 128); tg.strokeStyle = '#fff';
   for (let i = 0; i < 260; i++) { tg.lineWidth = 0.6 + Math.random() * 1.6; tg.beginPath(); const x = Math.random() * 128, y = Math.random() * 128, a = Math.random() * 6.28, l = 6 + Math.random() * 18; tg.moveTo(x, y); tg.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); tg.stroke(); }
   state.twigMap = new THREE.CanvasTexture(twig);
-  const col = new THREE.Color(), n = city.crown.count;
-  for (let i = 0; i < n; i++) { const ever = (i * 2654435761 >>> 0) % 100 < 22; city.crown.setColorAt(i, ever ? col.set('#2f4a2a') : col.set('#ffffff')); }
-  city.crown.instanceColor.needsUpdate = true;
-  // street lights: small glowing heads, visible at night
-  const pts = new Float32Array(data.lights.length * 3);
-  data.lights.forEach(([x, y, h], i) => pts.set([x, heightAt(x, y) + h, -y], i * 3));
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-  const c = document.createElement('canvas'); c.width = c.height = 64; const cx = c.getContext('2d');
-  const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,230,180,1)'); gr.addColorStop(0.25, 'rgba(255,200,120,0.6)'); gr.addColorStop(1, 'rgba(255,180,90,0)');
-  cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
-  city.lamps = new THREE.Points(g, new THREE.PointsMaterial({ size: 5, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
-  scene.add(city.lamps);
+  if (data.lights?.length) {
+    const pts = new Float32Array(data.lights.length * 3);
+    data.lights.forEach(([x, y, h], i) => pts.set([x, heightAt(x, y) + h, -y], i * 3));
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    const c = document.createElement('canvas'); c.width = c.height = 64; const cx = c.getContext('2d');
+    const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,230,180,1)'); gr.addColorStop(0.25, 'rgba(255,200,120,0.6)'); gr.addColorStop(1, 'rgba(255,180,90,0)');
+    cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+    city.lamps = new THREE.Points(g, new THREE.PointsMaterial({ size: 5, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
+    scene.add(city.lamps);
+  }
 }
 
 let fly = null;
@@ -242,19 +239,24 @@ function updateCompass() {
 function applyLook(look) {
   state.look = look;
   const M = matsByLook[look];
-  for (const key of ['ground', 'green', 'water', 'roadMajor', 'roadMinor', 'walk', 'walls', 'wallsTall', 'roofs', 'gables']) if (city[key]) city[key].material = M[key];
+  for (const key of ['ground', 'green', 'water', 'roadMajor', 'roadMinor', 'walk', 'walls', 'wallsTall']) if (city[key]) city[key].material = M[key];
   paintBuildings(city.walls.geometry, look, false);
-  paintBuildings(city.wallsTall.geometry, look, false);
-  paintBuildings(city.roofs.geometry, look, true);
-  if (city.gables) { paintBuildings(city.gables.geometry, look, 'gables'); city.gables.visible = MOCKUPS.includes(look); }
-  const photoGround = state.aerial && look === 'photoreal';
+  if (city.wallsTall) paintBuildings(city.wallsTall.geometry, look, false);
+  const photo = look === 'photoreal' && !!city.tiles;
+  for (const m of city.roofMeshes) {
+    paintBuildings(m.geometry, look, true);
+    if (photo) m.material = m.userData.photoMat || (m.userData.photoMat = city.tiles.roofMaterial(m.userData.key, M.roofs));
+    else m.material = M.roofs;
+  }
+  if (city.tiles) city.tiles.setEnabled(photo);
+  if (city.surround) city.surround.visible = photo;
+  const photoGround = photo;
   for (const k of ['green', 'roadMajor', 'roadMinor', 'walk', 'water']) if (city[k]) city[k].visible = !photoGround;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   scene.environment = null;
   if (look === 'photoreal' && !post.photoreal) post.photoreal = makePhotorealComposer(renderer, scene, camera);
   if (look === 'cartoon' && !post.cartoon) post.cartoon = makeInkRenderer(renderer, scene, camera);
-  city.trunk.material = M.trunk; city.crown.material = M.crown;
-  city.crown.geometry = city.crownGeo[look];
+  for (const g of city.treeGroups) { g.trunk.material = M.trunk; g.crown.material = M.crown; g.crown.geometry = city.crownGeo[look]; }
   if (look === 'stylized' && !edges) {
     edges = new THREE.LineSegments(new THREE.EdgesGeometry(city.walls.geometry, 35), new THREE.LineBasicMaterial({ color: 0x2b2f3a, transparent: true, opacity: 0.45 }));
     scene.add(edges);
@@ -354,7 +356,8 @@ function applyWeather(s) {
   const white = C('#f4f7fb');
   M.ground.color.copy(C(L.ground)).lerp(white, snow * 0.9);
   M.green.color.copy(C(L.groundGreen)).lerp(white, snow);
-  for (const k of ['roofs', 'gables']) { M[k].emissive = C('#e8eef5'); M[k].emissiveIntensity = snow * (toonish ? 0.5 : 0.6); } // snow on roofs
+  M.roofs.emissive = C('#e8eef5'); M.roofs.emissiveIntensity = snow * (toonish ? 0.5 : 0.6); // snow on roofs
+  for (const m of city.roofMeshes) if (m.userData.photoMat) { m.userData.photoMat.emissive = M.roofs.emissive; m.userData.photoMat.emissiveIntensity = M.roofs.emissiveIntensity; }
   for (const k of ['roadMajor', 'roadMinor', 'walk']) {
     M[k].color.copy(C(L[k])).multiplyScalar(1 - wet * 0.35).lerp(white, snow * (k === 'walk' ? 0.7 : 0.25));
     if (look === 'realistic') { M[k].roughness = 0.9 - wet * 0.65; M[k].metalness = wet * 0.15; }
@@ -415,6 +418,12 @@ function frame(now) {
     precip.update(t, controls.target.clone().setY(controls.target.y + 150), state.look === 'stylized' || state.look === 'cartoon' ? 'stylized' : 'realistic');
     clouds.update(dt, camera);
     lightning.update(t, dt, state.storm);
+    if (city.tiles) city.tiles.update(controls.target, camera, performance.now());
+    // draw trees only within a radius that grows as you zoom out
+    if (city.treeGroups.length > 1 && (state.treeCheck = (state.treeCheck || 0) + 1) % 15 === 0) {
+      const r = THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 1.1, 550, 1400);
+      for (const g of city.treeGroups) { const v = Math.hypot(g.cx - controls.target.x, g.cz - controls.target.z) < r; g.trunk.visible = g.crown.visible = v; }
+    }
     // keep the shadow box centered on what we're looking at
     if (state.sunDir) {
       sun.position.copy(controls.target).addScaledVector(state.sunDir, 2500);
@@ -422,7 +431,12 @@ function frame(now) {
     }
     sky.position.copy(camera.position); physSky.position.copy(camera.position);
   }
-  if (post[state.look]) post[state.look].render(); else renderer.render(scene, camera);
+  // ambient occlusion is the costliest extra: drop it automatically on slow devices
+  if (state.look === 'photoreal' && !state.noAO) {
+    state.ft = (state.ft ?? 16) * 0.95 + dt * 1000 * 0.05;
+    if (t > 6 && state.ft > 45) { state.noAO = true; console.info('slow device: ambient occlusion off'); }
+  }
+  if (post[state.look] && !(state.look === 'photoreal' && state.noAO)) post[state.look].render(); else renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
   updateCompass();
   requestAnimationFrame(frame);
@@ -430,4 +444,4 @@ function frame(now) {
 
 init().catch(e => { console.error(e); $('loading').textContent = 'Failed to load: ' + e.message; });
 frame();
-window.__app = { state, applyLook, updateWeather, camera, controls, renderer, physSky, post, scene };
+window.__app = { state, applyLook, updateWeather, camera, controls, renderer, physSky, post, scene, get city() { return city; } };

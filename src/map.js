@@ -39,24 +39,31 @@ export function buildTerrain(data, heightAt) {
     pos.setXYZ(i, x, heightAt(cxl, cyl) - 0.05, -y);
   }
   geo.computeVertexNormals();
-  if (data.ortho) setOrthoUV(geo, data.ortho);
+  setOrthoUV(geo);
   return geo;
 }
 
 // UVs that drape the aerial photo by world position (photo covers data.ortho extent).
-export function setOrthoUV(geo, o) {
+// UVs are world meters (east, north); each photo texture's repeat/offset maps meters onto itself.
+export function setOrthoUV(geo) {
   const pos = geo.attributes.position, uv = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    uv[i * 2] = (pos.getX(i) - o.xmin) / (o.xmax - o.xmin);
-    uv[i * 2 + 1] = (-pos.getZ(i) - o.ymin) / (o.ymax - o.ymin);
-  }
+  for (let i = 0; i < pos.count; i++) { uv[i * 2] = pos.getX(i); uv[i * 2 + 1] = -pos.getZ(i); }
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
 // ---------- buildings ----------
 // Returns two geometries: walls (with UVs in meters for a window texture) and roofs.
+// Which photo tile a point falls in ('all' when the map has no tiles).
+export function tileKeyFn(data) {
+  const T = data.ortho?.tiles;
+  if (!T?.length) return () => 'all';
+  const t0 = T[0], tw = t0.xmax - t0.xmin, th = t0.ymax - t0.ymin, x0 = data.ortho.xmin, y0 = data.ortho.ymin;
+  return (x, y) => Math.floor((x - x0) / tw) + '_' + Math.floor((y - y0) / th);
+}
+
 export function buildBuildings(data, heightAt) {
-  const walls = [], wallsTall = [], roofs = [], gables = [];
+  const walls = [], wallsTall = [], roofGroups = new Map(), keyOf = tileKeyFn(data);
+  const roofList = k => roofGroups.get(k) || roofGroups.set(k, []).get(k);
   const rnd = seeded(42);
   for (const b of data.buildings) {
     const pts = b.p;
@@ -91,11 +98,13 @@ export function buildBuildings(data, heightAt) {
     geo.setAttribute('lit', new THREE.BufferAttribute(litArr, 1));
     const [caps, sides] = splitGroups(geo);
     if (sides) (tall ? wallsTall : walls).push(sides);
-    if (caps) roofs.push(caps);
+    const key = keyOf(pts[0][0], pts[0][1]);
+    if (caps) { caps.deleteAttribute('lit'); roofList(key).push(caps); } // cap UVs are already world meters
     geo.dispose();
-    if (gable) gables.push(gableRoof(gable, base + wallTop, r, g, data.ortho));
+    if (gable) roofList(key).push(gableRoof(gable, base + wallTop, r, g));
   }
-  return { walls: mergeGeometries(walls), wallsTall: mergeGeometries(wallsTall), roofs: mergeGeometries(roofs), gables: gables.length ? mergeGeometries(gables) : null };
+  const roofs = [...roofGroups].map(([key, list]) => ({ key, geo: mergeGeometries(list) }));
+  return { walls: mergeGeometries(walls), wallsTall: wallsTall.length ? mergeGeometries(wallsTall) : null, roofs };
 }
 
 // Smallest rectangle around a footprint (tries each edge direction).
@@ -127,7 +136,7 @@ function gableFrame(pts, measuredH) {
   return { L, W, angle, rh, cx: R.cx, cy: R.cy };
 }
 
-function gableRoof(fr, top, r, g, ortho) {
+function gableRoof(fr, top, r, g) {
   const { L, W, angle, rh } = fr, R = fr;
   const o = 0.4, hl = L / 2 + o, hw = W / 2 + o;
   const ridgeInset = g < 0.4 ? W * 0.35 : 0; // some hipped roofs, most gabled
@@ -148,7 +157,7 @@ function gableRoof(fr, top, r, g, ortho) {
   const n = v.length / 3, tint = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { tint[i * 3] = r; tint[i * 3 + 1] = g; tint[i * 3 + 2] = 0; }
   geo.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
-  if (ortho) setOrthoUV(geo, ortho); else geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  setOrthoUV(geo);
   return geo;
 }
 
