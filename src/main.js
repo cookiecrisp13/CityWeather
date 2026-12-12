@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { makeTerrainSampler, buildTerrain, buildBuildings, buildRoads, buildAreas, treePositions } from './map.js';
 import { LOOKS, paintBuildings, windowTextures, toonGradient, makeMaterials, addSway, addWindowGlow } from './looks.js';
 import { Precipitation, Clouds, Lightning } from './effects.js';
@@ -21,8 +22,19 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0xb0c4d8, 0.0002);
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 2, 20000);
-const controls = new OrbitControls(camera, canvas);
+// Map-style mouse: left-drag moves the map, right-drag (or Ctrl/Shift + drag) rotates and tilts, wheel zooms.
+// Touch: one finger moves, two fingers zoom/rotate.
+const controls = new MapControls(camera, canvas);
 controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.screenSpacePanning = false; // drag slides across the ground, not up into the sky
+controls.zoomToCursor = true;
+
+// floating place labels
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+labelRenderer.domElement.className = 'labels';
+document.body.append(labelRenderer.domElement);
 controls.maxPolarAngle = Math.PI * 0.47;
 controls.minDistance = 40; controls.maxDistance = 5000;
 
@@ -107,7 +119,8 @@ async function init() {
     Clarendon: { at: [38.8868, -77.0953], dist: 600, dir: [-0.5, 0.5, 1] },
     Courthouse: { at: [38.8906, -77.0848], dist: 600, dir: [0.4, 0.5, 1] },
     Rosslyn: { at: [38.8960, -77.0720], dist: 750, dir: [-0.9, 0.45, 0.6] },
-    'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25] },
+    'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 520, dir: [0.15, 0.6, 1], label: 'Thomas Jefferson MS' },
+    'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25], noLabel: true },
   };
   for (const [name, v] of Object.entries(views)) {
     const [x, y] = project(...v.at);
@@ -116,6 +129,12 @@ async function init() {
     v.target = target; v.pos = target.clone().addScaledVector(dir, v.dist);
     const b = document.createElement('button'); b.textContent = name; b.onclick = () => flyTo(v);
     $('views').append(b);
+    if (name !== 'Overview' && !v.noLabel) {
+      const el = document.createElement('div'); el.className = 'place'; el.textContent = v.label || name;
+      el.onclick = () => flyTo(v);
+      const lbl = new CSS2DObject(el); lbl.position.copy(target).add(new THREE.Vector3(0, 35, 0));
+      scene.add(lbl);
+    }
   }
   const start = views[params.get('view')] || views.Overview;
   camera.position.copy(start.pos); controls.target.copy(start.target);
@@ -142,6 +161,19 @@ async function init() {
 
 let fly = null;
 function flyTo(v) { fly = { t: 0, fromPos: camera.position.clone(), fromTarget: controls.target.clone(), toPos: v.pos, toTarget: v.target }; }
+
+// Turn the camera so north points up the screen, keeping the same spot, zoom and tilt.
+function orientNorth() {
+  const off = camera.position.clone().sub(controls.target);
+  const flat = Math.hypot(off.x, off.z);
+  flyTo({ target: controls.target.clone(), pos: controls.target.clone().add(new THREE.Vector3(0, off.y, flat)) });
+}
+// Spin the compass needle to match the camera heading.
+function updateCompass() {
+  const off = camera.position.clone().sub(controls.target);
+  const heading = Math.atan2(off.x, off.z); // 0 when looking north
+  $('compass-needle').style.transform = `rotate(${heading}rad)`;
+}
 
 // ---------- looks ----------
 function applyLook(look) {
@@ -270,8 +302,9 @@ function setupUI() {
     updateWeather();
   };
   document.querySelectorAll('#preset-seg button').forEach(x => x.classList.toggle('on', x.dataset.preset === state.presetName));
+  $('north').onclick = orientNorth;
   $('t-slider').oninput = e => { state.hour = +e.target.value; updateWeather(); };
-  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight); });
 }
 
 // ---------- loop ----------
@@ -300,6 +333,8 @@ function frame(now) {
     sky.position.copy(camera.position);
   }
   renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+  updateCompass();
   requestAnimationFrame(frame);
 }
 

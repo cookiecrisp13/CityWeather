@@ -42,3 +42,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; fon
 @media (max-width: 600px) {
   #panel { top: auto; bottom: 0; left: 0; width: 100%; max-height: 45%; border-radius: 14px 14px 0 0; }
 }
+
+.labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+.place { pointer-events: auto; cursor: pointer; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #0d1117;
+  background: rgba(255,255,255,.88); box-shadow: 0 2px 8px rgba(0,0,0,.3); white-space: nowrap; }
+.place:hover { background: #fff; }
+#north { position: fixed; right: 16px; top: 16px; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 6px 12px 6px 6px;
+  border-radius: 999px; border: 1px solid rgba(255,255,255,.1); background: rgba(13,17,23,.72); backdrop-filter: blur(10px); color: #e8edf3; font: inherit; font-size: 12px; cursor: pointer; }
+#north:hover { border-color: rgba(255,255,255,.35); }
+#compass-needle { transition: transform .05s linear; }
+#hint { position: fixed; right: 16px; bottom: 14px; z-index: 2; font-size: 11px; color: rgba(255,255,255,.8); text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+@media (max-width: 600px) { #hint { display: none; } }

@@ -1,6 +1,6 @@
 # CityWeather: Rosslyn–Ballston in 3D with live weather
 
-A three.js 3D map of Arlington's Rosslyn–Ballston corridor (Ballston, Clarendon, Courthouse, Rosslyn) that draws the current and forecast weather on the city: rain, snow, wind, clouds, fog, lightning, and the real sun position and night lighting.
+A three.js 3D map of Arlington's Rosslyn–Ballston corridor (Ballston, Clarendon, Courthouse, Rosslyn) down to Thomas Jefferson Middle School that draws the current and forecast weather on the city: rain, snow, wind, clouds, fog, lightning, and the real sun position and night lighting.
 
 | Realistic | Stylized |
 |---|---|
@@ -30,7 +30,8 @@ For an always-on copy on your home network: `npm start` builds it and serves it 
 - **Readout**: temperature, feels-like, rain chance, wind, clouds, visibility, plus a short "what to bring" tip and any National Weather Service alerts.
 - **When slider**: scrub up to 24 hours ahead; the scene, sun and readout all change to that hour.
 - **Look**: switch between realistic and stylized (toon) rendering.
-- **Go to**: fly to Ballston, Clarendon, Courthouse, Rosslyn, an overview, or street level. Drag to orbit, scroll to zoom, right-drag to pan.
+- **Go to**: fly to Ballston, Clarendon, Courthouse, Rosslyn, Thomas Jefferson, an overview, or street level. You can also click the place labels.
+- **Moving around**: drag to move the map, right-drag (or Shift-drag) to rotate and tilt, scroll to zoom. On a phone, one finger moves and two fingers zoom and rotate. **Orient north** (top right) turns the view so north is up, and its needle always shows which way north is.
 - **Try other weather**: preview rain, storm, snow, fog or night no matter what it's doing outside.
 - URL options: `?look=stylized`, `?view=Rosslyn`, `?preset=snow`, `?hour=14` (force the time of day).
 

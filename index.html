@@ -9,10 +9,16 @@
 <body>
   <canvas id="scene"></canvas>
 
+  <button id="north" title="Orient north">
+    <svg id="compass-needle" viewBox="0 0 40 40" width="40" height="40"><polygon points="20,4 26,20 20,17 14,20" fill="#f85149"/><polygon points="20,36 26,20 20,23 14,20" fill="#c9d1d9"/><text x="20" y="13.5" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">N</text></svg>
+    <span>Orient north</span>
+  </button>
+  <div id="hint">Drag to move · Right-drag to rotate &amp; tilt · Scroll to zoom</div>
+
   <div id="loading">Loading Rosslyn–Ballston…</div>
 
   <aside id="panel">
-    <h1>Rosslyn – Ballston</h1>
+    <h1>Arlington, VA</h1>
     <div id="readout">
       <div class="now">
         <span id="w-icon" class="icon"></span>

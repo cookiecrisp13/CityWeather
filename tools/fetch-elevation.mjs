@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const B = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/bbox.json"), "utf8"));
-const NX = 60, NY = 28;
+const NX = 60, NY = 37;
 const pts = [];
 for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) pts.push([B.s + (B.n - B.s) * j / (NY - 1), B.w + (B.e - B.w) * i / (NX - 1)]);
 const h = [];
