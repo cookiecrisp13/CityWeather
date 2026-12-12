@@ -80,8 +80,15 @@ out.elevation = { nx: NX, ny: NY, h };
 // aerial photo tiles
 const [TX, TY] = fs.readFileSync(path.join(ROOT, 'public/data/ortho/grid.txt'), 'utf8').trim().split(/\s+/).map(Number);
 out.ortho = { overview: './data/ortho/overview.jpg', xmin, ymin, xmax, ymax, tiles: [] };
+// Tiles are requested on a 0.004° x 0.003° grid at 1536 x 1472 px. The image server keeps pixels square
+// in degrees, so it widens each image's latitude span to 0.004 * 1472/1536 around the cell's center:
+// use that real extent for the photo, and the grid cell for deciding which tile a building belongs to.
+const [gx0, gy0] = proj([B.w, B.s]), [gx1, gy1] = proj([B.w + 0.004, B.s + 0.003]);
+out.ortho.gridW = gx1 - gx0; out.ortho.gridH = gy1 - gy0;
+const LAT_SPAN = 0.004 * 1472 / 1536;
 for (let i = 0; i < TX; i++) for (let j = 0; j < TY; j++) {
-  const [tx0, ty0] = proj([B.w + i * 0.004, B.s + j * 0.003]), [tx1, ty1] = proj([B.w + (i + 1) * 0.004, B.s + (j + 1) * 0.003]);
+  const cLat = B.s + (j + 0.5) * 0.003;
+  const [tx0, ty0] = proj([B.w + i * 0.004, cLat - LAT_SPAN / 2]), [tx1, ty1] = proj([B.w + (i + 1) * 0.004, cLat + LAT_SPAN / 2]);
   if (fs.existsSync(path.join(ROOT, `public/data/ortho/t_${i}_${j}.jpg`))) out.ortho.tiles.push({ url: `./data/ortho/t_${i}_${j}.jpg`, xmin: tx0, ymin: ty0, xmax: tx1, ymax: ty1 });
 }
 fs.writeFileSync(path.join(ROOT, 'public/data/city.json'), JSON.stringify(out));

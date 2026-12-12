@@ -57,7 +57,7 @@ export function setOrthoUV(geo) {
 export function tileKeyFn(data) {
   const T = data.ortho?.tiles;
   if (!T?.length) return () => 'all';
-  const t0 = T[0], tw = t0.xmax - t0.xmin, th = t0.ymax - t0.ymin, x0 = data.ortho.xmin, y0 = data.ortho.ymin;
+  const tw = data.ortho.gridW, th = data.ortho.gridH, x0 = data.ortho.xmin, y0 = data.ortho.ymin;
   return (x, y) => Math.floor((x - x0) / tw) + '_' + Math.floor((y - y0) / th);
 }
 

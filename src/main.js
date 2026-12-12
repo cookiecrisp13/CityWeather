@@ -169,7 +169,12 @@ async function init() {
       scene.add(lbl);
     }
   }
-  const start = views[params.get('view')] || views.Overview;
+  let start = views[params.get('view')] || views.Overview;
+  if (params.has('at')) { // ?at=lat,lon&dist=meters  (straight-down view, handy for checking alignment)
+    const [x, y] = project(...params.get('at').split(',').map(Number)), dist = +params.get('dist') || 150;
+    const target = new THREE.Vector3(x, heightAt(x, y), -y);
+    start = { target, pos: target.clone().add(new THREE.Vector3(0, dist, 0.01 * dist)) };
+  }
   camera.position.copy(start.pos); controls.target.copy(start.target);
 
   setupExtras();

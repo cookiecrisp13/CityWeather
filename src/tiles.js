@@ -22,10 +22,12 @@ export class PhotoTiles {
     this.overview.anisotropy = this.aniso;
     groundMaterial.map = this.overview; groundMaterial.color.set('#ffffff'); groundMaterial.needsUpdate = true;
     this.tiles = new Map();
-    const t0 = o.tiles[0], tw = t0.xmax - t0.xmin, th = t0.ymax - t0.ymin;
+    const tw = o.gridW, th = o.gridH;
     for (const t of o.tiles) {
-      const key = Math.round((t.xmin - o.xmin) / tw) + '_' + Math.round((t.ymin - o.ymin) / th);
-      this.tiles.set(key, { ...t, key, cx: (t.xmin + t.xmax) / 2, cy: (t.ymin + t.ymax) / 2, tex: null, loading: false, roofMats: [], patch: null });
+      const key = Math.floor(((t.xmin + t.xmax) / 2 - o.xmin) / tw) + '_' + Math.floor(((t.ymin + t.ymax) / 2 - o.ymin) / th);
+      const [i, j] = key.split('_').map(Number);
+      const cell = { xmin: o.xmin + i * tw, xmax: o.xmin + (i + 1) * tw, ymin: o.ymin + j * th, ymax: o.ymin + (j + 1) * th };
+      this.tiles.set(key, { ...t, key, cell, cx: (cell.xmin + cell.xmax) / 2, cy: (cell.ymin + cell.ymax) / 2, tex: null, loading: false, roofMats: [], patch: null });
     }
     this.enabled = false; this.loadingCount = 0; this.lastCheck = 0;
   }
@@ -46,7 +48,8 @@ export class PhotoTiles {
 
   // ground patch draped on the terrain, drawn just above the base ground
   makePatch(t) {
-    const n = 16, geo = new THREE.PlaneGeometry(t.xmax - t.xmin, t.ymax - t.ymin, n, n).rotateX(-Math.PI / 2);
+    // the patch covers the grid cell; the photo (slightly taller than the cell) is placed by its true extent
+    const c = t.cell, n = 16, geo = new THREE.PlaneGeometry(c.xmax - c.xmin, c.ymax - c.ymin, n, n).rotateX(-Math.PI / 2);
     const pos = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i) + t.cx, y = -pos.getZ(i) + t.cy;
