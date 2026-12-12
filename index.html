@@ -18,7 +18,10 @@
   <div id="loading">Loading Rosslyn–Ballston…</div>
 
   <aside id="panel">
-    <h1>Arlington, VA</h1>
+    <div class="head">
+      <h1>Arlington, VA</h1>
+      <button id="minimize" title="Hide controls" aria-label="Hide controls">–</button>
+    </div>
     <div id="readout">
       <div class="now">
         <span id="w-icon" class="icon"></span>
@@ -36,6 +39,7 @@
       <div id="w-alerts" class="alerts"></div>
     </div>
 
+    <div id="controls">
     <label class="slider">
       <span>When: <strong id="t-label">Now</strong></span>
       <input id="t-slider" type="range" min="0" max="24" step="1" value="0" />
@@ -66,7 +70,8 @@
         <button data-preset="night">Night</button>
       </div>
     </details>
-    <p class="credit">Map © OpenStreetMap contributors · Weather: NWS, Open-Meteo</p>
+    <p class="credit">Map © OpenStreetMap contributors, Arlington County GIS · Weather: NWS, Open-Meteo</p>
+    </div>
   </aside>
 
   <script type="module" src="/src/main.js"></script>

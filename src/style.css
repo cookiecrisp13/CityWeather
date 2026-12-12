@@ -10,7 +10,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; fon
   padding: 16px; border-radius: 14px; background: rgba(13, 17, 23, .72); backdrop-filter: blur(10px);
   border: 1px solid rgba(255,255,255,.08); box-shadow: 0 8px 30px rgba(0,0,0,.35); z-index: 2;
 }
-#panel h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; letter-spacing: .02em; color: #aab6c3; }
+#panel .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+#panel h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .02em; color: #aab6c3; }
 .now { display: flex; align-items: center; gap: 10px; }
 .icon { font-size: 34px; line-height: 1; }
 .temp { font-size: 40px; font-weight: 600; }
@@ -53,3 +54,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; fon
 #compass-needle { transition: transform .05s linear; }
 #hint { position: fixed; right: 16px; bottom: 14px; z-index: 2; font-size: 11px; color: rgba(255,255,255,.8); text-shadow: 0 1px 3px rgba(0,0,0,.7); }
 @media (max-width: 600px) { #hint { display: none; } }
+
+#minimize { width: 26px; height: 26px; border-radius: 7px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05);
+  color: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+#minimize:hover { border-color: rgba(255,255,255,.35); }
+#panel.min #controls { display: none; }
+#panel.min { width: 230px; }

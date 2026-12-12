@@ -401,6 +401,10 @@ function setupUI() {
   };
   document.querySelectorAll('#preset-seg button').forEach(x => x.classList.toggle('on', x.dataset.preset === state.presetName));
   $('north').onclick = orientNorth;
+  // minimize: keep just the weather readout; remembered between visits
+  const setMin = on => { $('panel').classList.toggle('min', on); $('minimize').textContent = on ? '+' : '–'; $('minimize').title = on ? 'Show controls' : 'Hide controls'; localStorage.setItem('panelMin', on ? '1' : ''); };
+  setMin(!!localStorage.getItem('panelMin'));
+  $('minimize').onclick = () => setMin(!$('panel').classList.contains('min'));
   $('t-slider').oninput = e => { state.hour = +e.target.value; updateWeather(); };
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight); for (const p of Object.values(post)) p.setSize(innerWidth, innerHeight); });
 }
