@@ -1,0 +1,308 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { makeTerrainSampler, buildTerrain, buildBuildings, buildRoads, buildAreas, treePositions } from './map.js';
+import { LOOKS, paintBuildings, windowTextures, toonGradient, makeMaterials, addSway, addWindowGlow } from './looks.js';
+import { Precipitation, Clouds, Lightning } from './effects.js';
+import { fetchWeather, preset, advice, compass, toState, LAT, LON } from './weather.js';
+import { sunPosition } from './sun.js';
+
+const params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+
+// ---------- renderer / scene ----------
+const canvas = $('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: params.has('shot') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xb0c4d8, 0.0002);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 2, 20000);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.47;
+controls.minDistance = 40; controls.maxDistance = 5000;
+
+const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x5b5b4a, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -900, right: 900, top: 900, bottom: -900, near: 10, far: 6000 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
+scene.add(hemi, sun, sun.target);
+
+// sky dome: simple gradient + sun glow, colors set per weather/time
+const skyUniforms = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3() }, sunColor: { value: new THREE.Color() }, glow: { value: 1 } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(15000, 32, 16), new THREE.ShaderMaterial({
+  uniforms: skyUniforms, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+  vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }',
+  fragmentShader: `uniform vec3 top, horizon, sunDir, sunColor; uniform float glow; varying vec3 vDir;
+    void main(){ float h = clamp(vDir.y, 0.0, 1.0); vec3 c = mix(horizon, top, pow(h, 0.55));
+      float s = max(dot(normalize(vDir), sunDir), 0.0);
+      c += sunColor * (pow(s, 600.0) * 4.0 + pow(s, 12.0) * 0.35) * glow;
+      gl_FragColor = vec4(c, 1.0); }`,
+}));
+sky.renderOrder = -1;
+scene.add(sky);
+
+// ---------- state ----------
+const state = { look: params.get('look') === 'stylized' ? 'stylized' : 'realistic', hour: 0, presetName: params.get('preset') || 'live', weather: null, current: null };
+const windUniforms = { uTime: { value: 0 }, uWindVec: { value: new THREE.Vector2() } };
+let city, heightAt, data, precip, clouds, lightning, edges;
+const matsByLook = {};
+
+// ---------- build the city ----------
+async function init() {
+  data = await (await fetch('./data/corridor.json')).json();
+  heightAt = makeTerrainSampler(data);
+  const project = (lat, lon) => [(lon - data.origin.lon) * Math.cos(data.origin.lat * Math.PI / 180) * 111320, (lat - data.origin.lat) * 110540];
+
+  const tex = windowTextures(), gradient = toonGradient();
+  for (const look of ['realistic', 'stylized']) { matsByLook[look] = makeMaterials(look, tex, gradient); addSway(matsByLook[look].crown, windUniforms); addWindowGlow(matsByLook[look].walls); }
+
+  const terrain = buildTerrain(data, heightAt);
+  const { walls, roofs } = buildBuildings(data, heightAt);
+  const roads = buildRoads(data, heightAt);
+  const areas = buildAreas(data, heightAt);
+  const trees = treePositions(data, heightAt);
+
+  city = {};
+  const add = (key, geo, cast = false, receive = true) => {
+    if (!geo) return;
+    const m = new THREE.Mesh(geo, matsByLook[state.look][key]);
+    m.castShadow = cast; m.receiveShadow = receive; m.userData.key = key;
+    scene.add(m); city[key] = m;
+  };
+  add('ground', terrain);
+  add('green', areas.green);
+  add('water', areas.water);
+  add('roadMajor', roads.major); add('roadMinor', roads.minor); add('walk', roads.walk);
+  add('walls', walls, true); add('roofs', roofs, true);
+
+  // trees as two instanced meshes (trunk + crown)
+  const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 3, 5).translate(0, 1.5, 0);
+  const crownReal = new THREE.IcosahedronGeometry(3.2, 1).scale(1, 1.15, 1).translate(0, 6, 0);
+  const crownToon = new THREE.ConeGeometry(3.2, 7, 7).translate(0, 6.2, 0);
+  city.crownGeo = { realistic: crownReal, stylized: crownToon };
+  city.trunk = new THREE.InstancedMesh(trunkGeo, matsByLook[state.look].trunk, trees.length);
+  city.crown = new THREE.InstancedMesh(city.crownGeo[state.look], matsByLook[state.look].crown, trees.length);
+  const d = new THREE.Object3D();
+  trees.forEach(([x, y, z, s], i) => {
+    d.position.set(x, y, z); d.scale.setScalar(s); d.rotation.y = i; d.updateMatrix();
+    city.trunk.setMatrixAt(i, d.matrix); city.crown.setMatrixAt(i, d.matrix);
+  });
+  for (const m of [city.trunk, city.crown]) { m.castShadow = true; m.receiveShadow = true; scene.add(m); }
+
+  precip = new Precipitation(scene);
+  clouds = new Clouds(scene, data.extent);
+  lightning = new Lightning(scene);
+
+  // camera viewpoints
+  const views = {
+    Overview: { at: [38.8885, -77.093], dist: 3300, dir: [-0.25, 0.85, 1] },
+    Ballston: { at: [38.8818, -77.1115], dist: 650, dir: [0.6, 0.55, 1] },
+    Clarendon: { at: [38.8868, -77.0953], dist: 600, dir: [-0.5, 0.5, 1] },
+    Courthouse: { at: [38.8906, -77.0848], dist: 600, dir: [0.4, 0.5, 1] },
+    Rosslyn: { at: [38.8960, -77.0720], dist: 750, dir: [-0.9, 0.45, 0.6] },
+    'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25] },
+  };
+  for (const [name, v] of Object.entries(views)) {
+    const [x, y] = project(...v.at);
+    const target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : 0), -y);
+    const dir = new THREE.Vector3(...v.dir).normalize();
+    v.target = target; v.pos = target.clone().addScaledVector(dir, v.dist);
+    const b = document.createElement('button'); b.textContent = name; b.onclick = () => flyTo(v);
+    $('views').append(b);
+  }
+  const start = views[params.get('view')] || views.Overview;
+  camera.position.copy(start.pos); controls.target.copy(start.target);
+
+  applyLook(state.look);
+  setupUI();
+  $('loading').classList.add('done');
+  // light the scene with a neutral placeholder until live data arrives
+  state.current = toState({ time: new Date(), temp: 50, feels: 50, pop: 0, precip: 0, snowfall: 0, code: 1, cloud: 20, vis: 20000, wind: 5, dir: 270, gust: 8 });
+  applyWeather(state.current);
+
+  try {
+    state.weather = await fetchWeather();
+    console.info('weather source', state.weather.source, JSON.stringify(state.weather.now));
+  } catch (e) {
+    console.warn('weather failed', e);
+    $('w-desc').textContent = 'Weather unavailable — showing clear skies';
+    state.weather = { now: toState({ time: new Date(), temp: 50, feels: 50, pop: 0, precip: 0, snowfall: 0, code: 0, cloud: 10, vis: 20000, wind: 5, dir: 270, gust: 8 }), hours: [], alerts: [] };
+  }
+  $('t-slider').max = Math.min(24, state.weather.hours.length);
+  updateWeather();
+  setInterval(async () => { try { state.weather = await fetchWeather(); updateWeather(); } catch {} }, 10 * 60 * 1000);
+}
+
+let fly = null;
+function flyTo(v) { fly = { t: 0, fromPos: camera.position.clone(), fromTarget: controls.target.clone(), toPos: v.pos, toTarget: v.target }; }
+
+// ---------- looks ----------
+function applyLook(look) {
+  state.look = look;
+  const M = matsByLook[look];
+  for (const key of ['ground', 'green', 'water', 'roadMajor', 'roadMinor', 'walk', 'walls', 'roofs']) if (city[key]) city[key].material = M[key];
+  paintBuildings(city.walls.geometry, look, false);
+  paintBuildings(city.roofs.geometry, look, true);
+  city.trunk.material = M.trunk; city.crown.material = M.crown;
+  city.crown.geometry = city.crownGeo[look];
+  if (look === 'stylized' && !edges) {
+    edges = new THREE.LineSegments(new THREE.EdgesGeometry(city.walls.geometry, 35), new THREE.LineBasicMaterial({ color: 0x2b2f3a, transparent: true, opacity: 0.45 }));
+    scene.add(edges);
+  }
+  if (edges) edges.visible = look === 'stylized';
+  renderer.toneMappingExposure = look === 'stylized' ? 1.05 : 1;
+  sun.shadow.radius = look === 'stylized' ? 1 : 3;
+  document.querySelectorAll('#style-seg button').forEach(b => b.classList.toggle('on', b.dataset.style === look));
+  if (state.current) applyWeather(state.current);
+}
+
+// ---------- weather → scene ----------
+function selectedState() {
+  const w = state.weather; if (!w) return null;
+  let s = state.hour === 0 ? w.now : (w.hours[state.hour - 1] || w.now);
+  if (state.presetName === 'night') {
+    const t = new Date(); t.setHours(22, 0, 0, 0);
+    return { ...preset('clear', s), time: t };
+  }
+  if (state.presetName !== 'live') s = { ...preset(state.presetName, s), time: s.time };
+  if (params.has('hour')) { const t = new Date(s.time); t.setHours(+params.get('hour'), 0, 0, 0); s = { ...s, time: t }; }
+  return s;
+}
+
+function updateWeather() {
+  const s = selectedState(); if (!s) return;
+  state.current = s;
+  applyWeather(s);
+  // readout
+  const isNight = sunPosition(s.time, LAT, LON).elevation < -0.05;
+  $('w-icon').textContent = isNight && s.code <= 2 ? (s.code === 0 ? '🌙' : '☁️') : s.icon;
+  $('w-temp').textContent = Math.round(s.temp) + '°';
+  $('w-desc').textContent = s.nws && state.presetName === 'live' ? s.nws : s.desc;
+  $('w-feels').textContent = Math.round(s.feels) + '°';
+  $('w-pop').textContent = (s.pop ?? 0) + '%';
+  $('w-wind').textContent = `${Math.round(s.wind)} mph ${compass(s.dir)}` + (s.gust > s.wind + 5 ? `, gusts ${Math.round(s.gust)}` : '');
+  $('w-cloud').textContent = Math.round(s.cloud) + '%';
+  $('w-vis').textContent = s.vis == null ? '--' : s.vis >= 16000 ? '10+ mi' : (s.vis / 1609).toFixed(1) + ' mi';
+  $('w-advice').textContent = advice(s);
+  $('w-alerts').textContent = state.presetName === 'live' ? (state.weather.alerts || []).join(' · ') : '';
+  $('t-label').textContent = state.hour === 0 ? 'Now' : `${s.time.toLocaleTimeString([], { weekday: 'short', hour: 'numeric' })} (+${state.hour}h)`;
+}
+
+const C = (h) => new THREE.Color(h);
+function applyWeather(s) {
+  const look = state.look, M = matsByLook[look], L = LOOKS[look];
+  // wind vector in scene units (m/s), blowing FROM dir → toward dir+180
+  const ms = s.wind * 0.447, rad = (s.dir + 180) * Math.PI / 180;
+  const windVec = new THREE.Vector2(Math.sin(rad) * ms, -Math.cos(rad) * ms);
+  windUniforms.uWindVec.value.copy(windVec);
+  precip.set(s, windVec);
+  clouds.set(s, windVec, look);
+
+  // sun & time of day
+  const sp = sunPosition(s.time, LAT, LON);
+  const elev = sp.elevation, day = THREE.MathUtils.smoothstep(elev, -0.1, 0.12);
+  const golden = THREE.MathUtils.smoothstep(elev, 0.35, 0.02) * day;
+  const sunDir = new THREE.Vector3(Math.sin(sp.azimuth) * Math.cos(elev), Math.sin(elev), -Math.cos(sp.azimuth) * Math.cos(elev));
+  state.sunDir = sunDir;
+  const overcast = Math.min(1, s.cloud01 * 1.1 + (s.precipType !== 'none' ? 0.3 : 0));
+
+  // sky colors
+  const dayTop = C(look === 'stylized' ? '#56a8ff' : '#3c78c4').lerp(C('#8d969f'), overcast);
+  const dayHor = C(look === 'stylized' ? '#cdeaff' : '#b3cde6').lerp(C('#b9bec3'), overcast).lerp(C('#f2a46a'), golden * (1 - overcast) * 0.8);
+  const nightTop = C('#04060c'), nightHor = C(look === 'stylized' ? '#26305a' : '#141c2c');
+  skyUniforms.top.value.copy(nightTop).lerp(dayTop, day);
+  skyUniforms.horizon.value.copy(nightHor).lerp(dayHor, day);
+  skyUniforms.sunDir.value.copy(sunDir);
+  skyUniforms.sunColor.value.copy(C('#fff3dd').lerp(C('#ff9a4a'), golden));
+  skyUniforms.glow.value = day * (1 - overcast * 0.95);
+
+  // lights
+  sun.intensity = (look === 'stylized' ? 2.2 : 2.8) * day * (1 - overcast * 0.8);
+  sun.color.copy(C('#fff4e5').lerp(C('#ffb070'), golden));
+  sun.castShadow = sun.intensity > 0.3;
+  hemi.intensity = 0.45 + day * (look === 'stylized' ? 1.3 : 1.0) * (1 - overcast * 0.3) * (s.storm ? 0.45 : 1);
+  hemi.color.copy(C('#5a6a9a').lerp(C('#cfe3ff'), day).lerp(C('#d0d4d8'), overcast * day));
+  hemi.groundColor.copy(C('#1a1a22').lerp(C('#6b6a58'), day));
+
+  // fog: visibility in meters → exponential density (≈ contrast threshold), plus haze
+  const vis = Math.max(250, s.vis ?? 20000);
+  scene.fog.density = Math.min(0.0024, 1.2 / vis + 0.00022 + (s.precipType !== 'none' ? s.intensity * 0.0005 : 0));
+  scene.fog.color.copy(skyUniforms.horizon.value);
+  if (s.fog) skyUniforms.top.value.lerp(skyUniforms.horizon.value, 0.7);
+  if (s.storm) { skyUniforms.horizon.value.lerp(C('#5d646e'), 0.55 * day); skyUniforms.top.value.lerp(C('#3c424b'), 0.6 * day); scene.fog.color.copy(skyUniforms.horizon.value); }
+
+  // night lights
+  const night = 1 - day;
+  M.walls.emissiveIntensity = night * (look === 'stylized' ? 0.5 : 1.2);
+  for (const k of ['roadMajor', 'roadMinor']) { M[k].emissive = C('#ffb347'); M[k].emissiveIntensity = night * 0.05; }
+
+  // wet / snowy surfaces
+  const wet = s.precipType === 'rain' ? 0.5 + s.intensity * 0.5 : 0;
+  const snow = Math.max(s.snowCover || 0, s.precipType === 'snow' ? 0.35 + s.intensity * 0.4 : 0);
+  const white = C('#f4f7fb');
+  M.ground.color.copy(C(L.ground)).lerp(white, snow * 0.9);
+  M.green.color.copy(C(L.groundGreen)).lerp(white, snow);
+  M.roofs.emissive = C('#e8eef5'); M.roofs.emissiveIntensity = snow * (look === 'stylized' ? 0.5 : 0.6); // snow on roofs
+  for (const k of ['roadMajor', 'roadMinor', 'walk']) {
+    M[k].color.copy(C(L[k])).multiplyScalar(1 - wet * 0.35).lerp(white, snow * (k === 'walk' ? 0.7 : 0.25));
+    if (look === 'realistic') { M[k].roughness = 0.9 - wet * 0.65; M[k].metalness = wet * 0.15; }
+  }
+  const month = s.time.getMonth();
+  const winter = month <= 2 || month >= 10;
+  M.crown.color.copy(C(winter ? L.crownWinter : L.crownSummer)).lerp(white, snow * 0.6);
+  state.storm = s.storm;
+}
+
+// ---------- UI ----------
+function setupUI() {
+  $('style-seg').onclick = e => { const b = e.target.closest('button'); if (b) applyLook(b.dataset.style); };
+  $('preset-seg').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    state.presetName = b.dataset.preset;
+    document.querySelectorAll('#preset-seg button').forEach(x => x.classList.toggle('on', x === b));
+    updateWeather();
+  };
+  document.querySelectorAll('#preset-seg button').forEach(x => x.classList.toggle('on', x.dataset.preset === state.presetName));
+  $('t-slider').oninput = e => { state.hour = +e.target.value; updateWeather(); };
+  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+}
+
+// ---------- loop ----------
+const timer = new THREE.Timer();
+function frame(now) {
+  timer.update(now);
+  const dt = Math.min(0.05, timer.getDelta()), t = timer.getElapsed();
+  if (fly) {
+    fly.t = Math.min(1, fly.t + dt / 2.2);
+    const k = fly.t < 0.5 ? 4 * fly.t ** 3 : 1 - (-2 * fly.t + 2) ** 3 / 2;
+    camera.position.lerpVectors(fly.fromPos, fly.toPos, k);
+    controls.target.lerpVectors(fly.fromTarget, fly.toTarget, k);
+    if (fly.t >= 1) fly = null;
+  }
+  controls.update();
+  if (city) {
+    windUniforms.uTime.value = t;
+    precip.update(t, controls.target.clone().setY(controls.target.y + 150), state.look);
+    clouds.update(dt, camera);
+    lightning.update(t, dt, state.storm);
+    // keep the shadow box centered on what we're looking at
+    if (state.sunDir) {
+      sun.position.copy(controls.target).addScaledVector(state.sunDir, 2500);
+      sun.target.position.copy(controls.target);
+    }
+    sky.position.copy(camera.position);
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+init().catch(e => { console.error(e); $('loading').textContent = 'Failed to load: ' + e.message; });
+frame();
+window.__app = { state, applyLook, updateWeather, camera, controls };

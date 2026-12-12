@@ -1,0 +1,22 @@
+{
+  "name": "cityweather",
+  "version": "1.0.0",
+  "description": "3D Rosslyn–Ballston map with live weather (three.js)",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "start": "vite build && vite preview --host --port 8080",
+    "fetch-map": "bash tools/fetch-osm.sh && NODE_USE_ENV_PROXY=1 node tools/fetch-elevation.mjs && node tools/build-data.mjs",
+    "build-map": "node tools/build-data.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "vite": "^8.4.2"
+  },
+  "type": "module",
+  "private": true
+}

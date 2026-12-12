@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arlington 3D Weather</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="loading">Loading Rosslyn–Ballston…</div>
+
+  <aside id="panel">
+    <h1>Rosslyn – Ballston</h1>
+    <div id="readout">
+      <div class="now">
+        <span id="w-icon" class="icon"></span>
+        <span id="w-temp" class="temp">--°</span>
+      </div>
+      <div id="w-desc" class="desc">Loading weather…</div>
+      <dl class="stats">
+        <dt>Feels like</dt><dd id="w-feels">--</dd>
+        <dt>Rain chance</dt><dd id="w-pop">--</dd>
+        <dt>Wind</dt><dd id="w-wind">--</dd>
+        <dt>Clouds</dt><dd id="w-cloud">--</dd>
+        <dt>Visibility</dt><dd id="w-vis">--</dd>
+      </dl>
+      <div id="w-advice" class="advice"></div>
+      <div id="w-alerts" class="alerts"></div>
+    </div>
+
+    <label class="slider">
+      <span>When: <strong id="t-label">Now</strong></span>
+      <input id="t-slider" type="range" min="0" max="24" step="1" value="0" />
+    </label>
+
+    <div class="row">
+      <span class="lbl">Look</span>
+      <div class="seg" id="style-seg">
+        <button data-style="realistic" class="on">Realistic</button>
+        <button data-style="stylized">Stylized</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="lbl">Go to</span>
+      <div class="views" id="views"></div>
+    </div>
+
+    <details class="debug">
+      <summary>Try other weather</summary>
+      <div class="seg wrap" id="preset-seg">
+        <button data-preset="live" class="on">Live</button>
+        <button data-preset="clear">Clear</button>
+        <button data-preset="rain">Rain</button>
+        <button data-preset="storm">Storm</button>
+        <button data-preset="snow">Snow</button>
+        <button data-preset="fog">Fog</button>
+        <button data-preset="night">Night</button>
+      </div>
+    </details>
+    <p class="credit">Map © OpenStreetMap contributors · Weather: NWS, Open-Meteo</p>
+  </aside>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

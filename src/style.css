@@ -1,0 +1,44 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8edf3; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+#loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; background: #0d1117; z-index: 5; transition: opacity .6s; }
+#loading.done { opacity: 0; pointer-events: none; }
+
+#panel {
+  position: fixed; top: 16px; left: 16px; width: 290px; max-height: calc(100% - 32px); overflow: auto;
+  padding: 16px; border-radius: 14px; background: rgba(13, 17, 23, .72); backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,.08); box-shadow: 0 8px 30px rgba(0,0,0,.35); z-index: 2;
+}
+#panel h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; letter-spacing: .02em; color: #aab6c3; }
+.now { display: flex; align-items: center; gap: 10px; }
+.icon { font-size: 34px; line-height: 1; }
+.temp { font-size: 40px; font-weight: 600; }
+.desc { margin: 2px 0 10px; font-size: 15px; }
+.stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 10px; font-size: 13px; }
+.stats dt { color: #8b98a6; }
+.stats dd { margin: 0; text-align: right; }
+.advice { font-size: 13px; padding: 8px 10px; border-radius: 8px; background: rgba(88, 166, 255, .14); margin-bottom: 8px; }
+.advice:empty, .alerts:empty { display: none; }
+.alerts { font-size: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(248, 81, 73, .18); margin-bottom: 8px; }
+
+.slider { display: block; margin: 12px 0; font-size: 13px; }
+.slider input { width: 100%; margin-top: 6px; accent-color: #58a6ff; }
+
+.row { margin: 10px 0; }
+.lbl { display: block; font-size: 12px; color: #8b98a6; margin-bottom: 5px; }
+.seg { display: flex; gap: 4px; }
+.seg.wrap, .views { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button, .views button {
+  flex: 1 0 auto; padding: 6px 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,.12);
+  background: rgba(255,255,255,.05); color: inherit; font: inherit; font-size: 12px; cursor: pointer;
+}
+.seg button.on { background: #58a6ff; border-color: #58a6ff; color: #0d1117; font-weight: 600; }
+.seg button:hover, .views button:hover { border-color: rgba(255,255,255,.35); }
+.debug { margin-top: 8px; font-size: 12px; color: #8b98a6; }
+.debug summary { cursor: pointer; margin-bottom: 6px; }
+.credit { margin: 12px 0 0; font-size: 10px; color: #6e7b88; }
+
+@media (max-width: 600px) {
+  #panel { top: auto; bottom: 0; left: 0; width: 100%; max-height: 45%; border-radius: 14px 14px 0 0; }
+}
