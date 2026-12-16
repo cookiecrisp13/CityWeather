@@ -5,10 +5,13 @@ import path from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const TILE_DIR = path.join(ROOT, 'data/tiles');
-const OUT = path.join(ROOT, 'public/data/corridor.json');
-export const BBOX = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/bbox.json"), "utf8"));
-const LAT0 = (BBOX.s + BBOX.n) / 2, LON0 = (BBOX.w + BBOX.e) / 2;
+// AREA=tj: the 1-mile Thomas Jefferson area → data/osm-tj.json (same origin as the main map so they line up)
+const SUF = process.env.AREA ? '-' + process.env.AREA : '';
+const TILE_DIR = path.join(ROOT, 'data/tiles' + SUF);
+const OUT = path.join(ROOT, SUF ? `data/osm${SUF}.json` : 'public/data/corridor.json');
+export const BBOX = JSON.parse(fs.readFileSync(path.join(ROOT, `tools/bbox${SUF}.json`), "utf8"));
+const MAIN = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/bbox.json"), "utf8"));
+const LAT0 = (MAIN.s + MAIN.n) / 2, LON0 = (MAIN.w + MAIN.e) / 2;
 const MX = Math.cos(LAT0 * Math.PI / 180) * 111320, MY = 110540;
 const proj = (lat, lon) => [+((lon - LON0) * MX).toFixed(1), +((lat - LAT0) * MY).toFixed(1)];
 
@@ -83,7 +86,7 @@ function dedupe(arr) { const s = new Set(); return arr.filter(b => { const k = J
 out.extent = { xmin, ymin, xmax, ymax };
 // elevation grid fetched by tools/fetch-elevation.mjs
 const elevFile = path.join(ROOT, 'data/elevation.json');
-if (fs.existsSync(elevFile)) out.elevation = JSON.parse(fs.readFileSync(elevFile, 'utf8'));
+if (!SUF && fs.existsSync(elevFile)) out.elevation = JSON.parse(fs.readFileSync(elevFile, 'utf8'));
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(OUT, JSON.stringify(out));
 console.log(`buildings ${out.buildings.length}, roads ${out.roads.length}, areas ${out.areas.length}, trees ${out.trees.length}, water ${out.water.length}, ${(fs.statSync(OUT).size / 1e6).toFixed(1)} MB`);

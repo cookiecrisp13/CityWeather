@@ -9,10 +9,29 @@
 <body>
   <canvas id="scene"></canvas>
 
+  <div id="topright">
+  <section id="radar" aria-label="Weather radar">
+    <div class="radar-head">
+      <strong>Radar</strong><span class="radar-sub">10 mi around view</span>
+      <button class="radar-play" title="Pause loop">❚❚</button>
+      <button class="radar-size" title="Bigger / smaller">⤢</button>
+      <button class="radar-min" title="Hide radar">–</button>
+    </div>
+    <div class="radar-body">
+      <div class="radar-map"><svg class="radar-overlay"></svg></div>
+      <div class="radar-foot">
+        <span class="radar-time">Loading…</span>
+        <span class="radar-legend" title="Light to heavy precipitation">light <i></i> heavy</span>
+      </div>
+      <div class="radar-credit">NWS NEXRAD (Sterling, VA) via <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Env. Mesonet</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a></div>
+    </div>
+  </section>
   <button id="north" title="Orient north">
     <svg id="compass-needle" viewBox="0 0 40 40" width="40" height="40"><polygon points="20,4 26,20 20,17 14,20" fill="#f85149"/><polygon points="20,36 26,20 20,23 14,20" fill="#c9d1d9"/><text x="20" y="13.5" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">N</text></svg>
     <span>Orient north</span>
   </button>
+  </div>
+  <div id="focus-chip" hidden>Showing 1 mile around Thomas Jefferson MS <button id="focus-whole">Show whole map</button></div>
   <div id="hint">Drag to move · Right-drag to rotate &amp; tilt · Scroll to zoom</div>
 
   <div id="loading">Loading Rosslyn–Ballston…</div>

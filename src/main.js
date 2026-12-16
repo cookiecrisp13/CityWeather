@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { makeTerrainSampler, buildTerrain, buildBuildings, buildRoads, buildAreas, treePositions, tileKeyFn } from './map.js';
+import { makeTerrainSampler, buildTerrain, buildBuildings, buildRoads, buildAreas, treePositions, tileKeyFn, subsetData, buildFocusTerrain } from './map.js';
 import { PhotoTiles } from './tiles.js';
 import { LOOKS, paintBuildings, windowTextures, toonGradient, makeMaterials, addSway, addWindowGlow } from './looks.js';
 import { Precipitation, Clouds, Lightning } from './effects.js';
 import { fetchWeather, preset, advice, compass, toState, LAT, LON } from './weather.js';
 import { sunPosition } from './sun.js';
+import { RadarBox } from './radar.js';
 import { photorealMaterials, cartoonMaterials } from './looks2.js';
 import { makePhotorealComposer, makeInkRenderer } from './post.js';
 import { Sky } from 'three/addons/objects/Sky.js';
@@ -75,15 +76,17 @@ const post = {};
 // ---------- state ----------
 const state = { noAO: params.has('noao'), look: ['stylized', 'realistic', ...MOCKUPS].includes(params.get('look')) ? params.get('look') : 'photoreal', hour: 0, presetName: params.get('preset') || 'live', weather: null, current: null };
 const windUniforms = { uTime: { value: 0 }, uWindVec: { value: new THREE.Vector2() } };
-let city, heightAt, data, precip, clouds, lightning, edges;
+let city, heightAt, data, precip, clouds, lightning, surround, project;
+// The whole map, and a light version with only ~1 mile around Thomas Jefferson MS. Each is built the first time it's needed.
+const cities = {};
+const FOCUS = { view: 'Thomas Jefferson', lat: 38.8700, lon: -77.0963, r: 1609 }; // 1609 m = 1 mile
 const matsByLook = {};
 
 // ---------- build the city ----------
 async function init() {
-  // city.json = county data + aerial tiles; ?data=corridor loads the older OpenStreetMap-only map
-  data = await (await fetch(`./data/${params.get('data') || 'city'}.json`)).json();
-  heightAt = makeTerrainSampler(data);
-  const project = (lat, lon) => [(lon - data.origin.lon) * Math.cos(data.origin.lat * Math.PI / 180) * 111320, (lat - data.origin.lat) * 110540];
+  // start in the light 1-mile view when asked for (?view=Thomas Jefferson) or when that's where you left off
+  const startFocus = params.has('view') ? params.get('view') === FOCUS.view : !params.has('at') && !params.has('data') && localStorage.getItem('focusTJ') === '1';
+  data = await loadData(startFocus ? 'tj' : 'full');
 
   const tex = windowTextures(), gradient = toonGradient();
   for (const look of ['realistic', 'stylized']) { const M = makeMaterials(look, tex, gradient); M.wallsTall = M.walls; matsByLook[look] = M; }
@@ -91,18 +94,41 @@ async function init() {
   matsByLook.cartoon = cartoonMaterials();
   for (const M of Object.values(matsByLook)) { addSway(M.crown, windUniforms); addWindowGlow(M.walls); if (M.wallsTall !== M.walls) addWindowGlow(M.wallsTall); }
 
-  const terrain = buildTerrain(data, heightAt);
-  const { walls, wallsTall, roofs } = buildBuildings(data, heightAt);
-  const roads = buildRoads(data, heightAt);
-  const areas = buildAreas(data, heightAt);
-  const trees = treePositions(data, heightAt);
+  project = (lat, lon) => [(lon - data.origin.lon) * Math.cos(data.origin.lat * Math.PI / 180) * 111320, (lat - data.origin.lat) * 110540];
+  const [fx, fy] = project(FOCUS.lat, FOCUS.lon);
+  Object.assign(FOCUS, { cx: fx, cy: fy, x: fx, z: -fy });
+  setupShared();
+  activateCity(startFocus ? 'tj' : 'full', data, false);
 
-  city = {};
+  precip = new Precipitation(scene);
+  clouds = new Clouds(scene, data.extent);
+  lightning = new Lightning(scene);
+  await afterCity();
+}
+
+// city.json = whole map (county data + aerial tiles; ?data=corridor loads the older OpenStreetMap-only map).
+// tj.json = just the 1-mile circle around Thomas Jefferson MS: a much smaller download.
+const loadData = async name => (await fetch(`./data/${name === 'tj' ? 'tj' : params.get('data') || 'city'}.json`)).json();
+
+// Build the meshes for the whole map (focus = null) or for the circle around FOCUS, into their own group.
+function buildCity(focus, raw) {
+  const d = focus ? subsetData(raw, focus.cx, focus.cy, focus.r) : raw;
+  const heightAt = makeTerrainSampler(raw);
+  const c = { group: new THREE.Group(), focus, heightAt, low: Math.min(...raw.elevation.h) - (raw.elevation.base ?? Math.min(...raw.elevation.h)) };
+  scene.add(c.group);
+  let terrain = null;
+  if (focus) { const t = buildFocusTerrain(heightAt, focus.cx, focus.cy, focus.r, c.low - 3); terrain = t.ground; c.skirt = new THREE.Mesh(t.skirt, skirtMat); c.skirt.receiveShadow = true; c.group.add(c.skirt); }
+  else terrain = buildTerrain(d, heightAt);
+  const { walls, wallsTall, roofs } = buildBuildings(d, heightAt);
+  const roads = buildRoads(d, heightAt);
+  const areas = buildAreas(d, heightAt);
+  const trees = treePositions(d, heightAt);
+  const city = c;
   const add = (key, geo, cast = false, receive = true) => {
     if (!geo) return;
     const m = new THREE.Mesh(geo, matsByLook[state.look][key]);
     m.castShadow = cast; m.receiveShadow = receive; m.userData.key = key;
-    scene.add(m); city[key] = m;
+    c.group.add(m); city[key] = m;
   };
   add('ground', terrain);
   add('green', areas.green);
@@ -111,7 +137,7 @@ async function init() {
   add('walls', walls, true); add('wallsTall', wallsTall, true);
   city.roofMeshes = roofs.map(({ key, geo }) => {
     const m = new THREE.Mesh(geo, matsByLook[state.look].roofs); m.castShadow = true; m.receiveShadow = true; m.userData.key = key;
-    scene.add(m); return m;
+    c.group.add(m); return m;
   });
 
   // trees as two instanced meshes (trunk + crown)
@@ -123,53 +149,93 @@ async function init() {
   const crownCartoon = new THREE.IcosahedronGeometry(3.6, 3).translate(0, 6.6, 0);
   city.crownGeo = { realistic: crownReal, stylized: crownToon, photoreal: crownPhoto, cartoon: crownCartoon };
   // trees are grouped by photo tile so far-away groups can be skipped
-  const keyOf = tileKeyFn(data), groups = new Map();
+  const keyOf = tileKeyFn(d), groups = new Map();
   for (const t of trees) { const k = keyOf(t[0], -t[2]); (groups.get(k) || groups.set(k, []).get(k)).push(t); }
-  const d = new THREE.Object3D(), col = new THREE.Color();
+  const dummy = new THREE.Object3D(), col = new THREE.Color();
   city.treeGroups = [...groups.values()].map(list => {
     const trunk = new THREE.InstancedMesh(trunkGeo, matsByLook[state.look].trunk, list.length);
     const crown = new THREE.InstancedMesh(city.crownGeo[state.look], matsByLook[state.look].crown, list.length);
     let cx = 0, cz = 0;
     list.forEach(([x, y, z, s], i) => {
-      d.position.set(x, y, z); d.scale.setScalar(s); d.rotation.y = x * 7.1 + z; d.updateMatrix();
-      trunk.setMatrixAt(i, d.matrix); crown.setMatrixAt(i, d.matrix);
+      dummy.position.set(x, y, z); dummy.scale.setScalar(s); dummy.rotation.y = x * 7.1 + z; dummy.updateMatrix();
+      trunk.setMatrixAt(i, dummy.matrix); crown.setMatrixAt(i, dummy.matrix);
       const ever = ((Math.abs(x * 13.7 + z * 7.3) * 1000) | 0) % 100 < 22; // some evergreens
       crown.setColorAt(i, ever ? col.set('#2f4a2a') : col.set('#ffffff'));
       cx += x / list.length; cz += z / list.length;
     });
-    crown.castShadow = true; for (const m of [trunk, crown]) { m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
+    crown.castShadow = true; for (const m of [trunk, crown]) { m.receiveShadow = true; m.computeBoundingSphere(); c.group.add(m); }
     return { trunk, crown, cx, cz };
   });
+  cityExtras(c, d, heightAt);
+  return c;
+}
 
-  precip = new Precipitation(scene);
-  clouds = new Clouds(scene, data.extent);
-  lightning = new Lightning(scene);
+// Show one city, building it first if needed. Remembers whether you were in the 1-mile view.
+function activateCity(name, raw, remember = true) {
+  if (city && city === cities[name]) return;
+  if (!cities[name]) cities[name] = buildCity(name === 'tj' ? FOCUS : null, raw);
+  if (city?.tiles) city.tiles.setEnabled(false);
+  for (const [k, c] of Object.entries(cities)) c.group.visible = k === name;
+  city = cities[name];
+  heightAt = city.heightAt;
+  if (surround) surround.position.y = city.low - 0.6;
+  placeViews();
+  const focus = !!city.focus;
+  controls.maxDistance = focus ? 3200 : 5000;
+  for (const l of placeLabels) l.visible = !focus || l.userData.view === FOCUS.view;
+  $('focus-chip').hidden = !focus;
+  document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', focus && b.textContent === FOCUS.view));
+  if (remember) localStorage.setItem('focusTJ', focus ? '1' : '');
+  if (matsByLook[state.look] && state.current) applyLook(state.look);
+}
 
-  // camera viewpoints
-  let views = {
-    Overview: { at: [38.8885, -77.093], dist: 3300, dir: [-0.25, 0.85, 1] },
-    Ballston: { at: [38.8818, -77.1115], dist: 650, dir: [0.6, 0.55, 1] },
-    Clarendon: { at: [38.8868, -77.0953], dist: 600, dir: [-0.5, 0.5, 1] },
-    Courthouse: { at: [38.8906, -77.0848], dist: 600, dir: [0.4, 0.5, 1] },
-    Rosslyn: { at: [38.8960, -77.0720], dist: 750, dir: [-0.9, 0.45, 0.6] },
-    'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 520, dir: [0.15, 0.6, 1], label: 'Thomas Jefferson MS' },
-    'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25], noLabel: true },
-  };
+// Switching area the first time means downloading and building it: show a note while it does.
+async function switchCity(name) {
+  if (city && city === cities[name]) return;
+  if (cities[name]) return activateCity(name);
+  $('loading').textContent = name === 'tj' ? 'Loading the Thomas Jefferson area…' : 'Loading the whole map…';
+  $('loading').classList.remove('done');
+  try {
+    const raw = await loadData(name);
+    await new Promise(r => setTimeout(r, 30)); // let the note paint before the build blocks
+    activateCity(name, raw);
+  } finally { $('loading').classList.add('done'); }
+}
+
+// camera viewpoints; their heights depend on which area is loaded, so placeViews() runs on every switch
+const views = {
+  Overview: { at: [38.8885, -77.093], dist: 3300, dir: [-0.25, 0.85, 1] },
+  Ballston: { at: [38.8818, -77.1115], dist: 650, dir: [0.6, 0.55, 1] },
+  Clarendon: { at: [38.8868, -77.0953], dist: 600, dir: [-0.5, 0.5, 1] },
+  Courthouse: { at: [38.8906, -77.0848], dist: 600, dir: [0.4, 0.5, 1] },
+  Rosslyn: { at: [38.8960, -77.0720], dist: 750, dir: [-0.9, 0.45, 0.6] },
+  'Thomas Jefferson': { at: [38.8700, -77.0963], dist: 520, dir: [0.15, 0.6, 1], label: 'Thomas Jefferson MS' },
+  'Street level': { at: [38.8862, -77.0965], dist: 120, dir: [-1, 0.12, 0.25], noLabel: true },
+};
+function placeViews() {
   for (const [name, v] of Object.entries(views)) {
     const [x, y] = project(...v.at);
-    const target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : 0), -y);
-    const dir = new THREE.Vector3(...v.dir).normalize();
-    v.target = target; v.pos = target.clone().addScaledVector(dir, v.dist);
-    const b = document.createElement('button'); b.textContent = name; b.onclick = () => flyTo(v);
+    v.target = new THREE.Vector3(x, heightAt(x, y) + (name === 'Street level' ? 15 : 0), -y);
+    v.pos = v.target.clone().addScaledVector(new THREE.Vector3(...v.dir).normalize(), v.dist);
+    if (v.lbl) v.lbl.position.copy(v.target).add(new THREE.Vector3(0, 35, 0));
+  }
+}
+
+async function afterCity() {
+  for (const [name, v] of Object.entries(views)) {
+    const go = () => switchCity(name === FOCUS.view ? 'tj' : 'full').then(() => flyTo(v));
+    const b = document.createElement('button'); b.textContent = name; b.onclick = go;
     $('views').append(b);
     if (name !== 'Overview' && !v.noLabel) {
       const el = document.createElement('div'); el.className = 'place'; el.textContent = v.label || name;
-      el.onclick = () => flyTo(v);
-      const lbl = new CSS2DObject(el); lbl.position.copy(target).add(new THREE.Vector3(0, 35, 0));
+      el.onclick = go;
+      const lbl = v.lbl = new CSS2DObject(el); lbl.position.copy(v.target).add(new THREE.Vector3(0, 35, 0));
+      lbl.userData.view = name; lbl.visible = !city.focus || name === FOCUS.view; placeLabels.push(lbl);
       scene.add(lbl);
     }
   }
-  let start = views[params.get('view')] || views.Overview;
+  let start = views[params.get('view')] || (city.focus ? views[FOCUS.view] : views.Overview);
+  $('focus-whole').onclick = () => switchCity('full').then(() => flyTo(views.Overview));
   if (params.has('at')) { // ?at=lat,lon&dist=meters  (straight-down view, handy for checking alignment)
     const [x, y] = project(...params.get('at').split(',').map(Number)), dist = +params.get('dist') || 150;
     const target = new THREE.Vector3(x, heightAt(x, y), -y);
@@ -177,9 +243,13 @@ async function init() {
   }
   camera.position.copy(start.pos); controls.target.copy(start.target);
 
-  setupExtras();
   applyLook(state.look);
   setupUI();
+  // radar box follows what you're looking at (re-centers once you've moved ~400 m)
+  const unproject = (x, y) => [data.origin.lat + y / 110540, data.origin.lon + x / (Math.cos(data.origin.lat * Math.PI / 180) * 111320)];
+  const radar = new RadarBox($('radar'), { lat: LAT, lon: LON });
+  const followRadar = () => radar.setCenter(...unproject(controls.target.x, -controls.target.z));
+  followRadar(); setInterval(followRadar, 1500);
   $('loading').classList.add('done');
   // light the scene with a neutral placeholder until live data arrives
   state.current = toState({ time: params.has('hour') ? new Date(new Date().setHours(+params.get('hour'), 0, 0, 0)) : new Date(), temp: 50, feels: 50, pop: 0, precip: 0, snowfall: 0, code: 1, cloud: 20, vis: 20000, wind: 5, dir: 270, gust: 8 });
@@ -200,27 +270,32 @@ async function init() {
 
 // Aerial photo streaming (when the map has tiles), winter tree twigs, plain ground past the map edge,
 // and the county's street lights.
-function setupExtras() {
+const placeLabels = [];
+const skirtMat = new THREE.MeshStandardMaterial({ color: '#6b5a45', roughness: 1, side: THREE.DoubleSide });
+function setupShared() {
   if (data.ortho?.tiles) {
-    city.tiles = new PhotoTiles({ renderer, scene, data, heightAt, groundMaterial: matsByLook.photoreal.ground });
     LOOKS.photoreal = { ...LOOKS.photoreal, ground: '#ffffff' };
-    const e = data.extent, surround = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#5f6650', roughness: 1 }));
+    const e = data.extent;
+    surround = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#5f6650', roughness: 1 }));
     surround.position.set((e.xmin + e.xmax) / 2, -0.6, -(e.ymin + e.ymax) / 2); surround.receiveShadow = true;
-    scene.add(surround); city.surround = surround;
+    scene.add(surround);
   }
   const twig = document.createElement('canvas'); twig.width = twig.height = 128; const tg = twig.getContext('2d');
   tg.fillStyle = '#000'; tg.fillRect(0, 0, 128, 128); tg.strokeStyle = '#fff';
   for (let i = 0; i < 260; i++) { tg.lineWidth = 0.6 + Math.random() * 1.6; tg.beginPath(); const x = Math.random() * 128, y = Math.random() * 128, a = Math.random() * 6.28, l = 6 + Math.random() * 18; tg.moveTo(x, y); tg.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); tg.stroke(); }
   state.twigMap = new THREE.CanvasTexture(twig);
-  if (data.lights?.length) {
-    const pts = new Float32Array(data.lights.length * 3);
-    data.lights.forEach(([x, y, h], i) => pts.set([x, heightAt(x, y) + h, -y], i * 3));
+}
+function cityExtras(city, d, heightAt) {
+  if (d.ortho?.tiles) city.tiles = new PhotoTiles({ renderer, scene: city.group, data: d, heightAt, groundMaterial: matsByLook.photoreal.ground, clip: city.focus });
+  if (d.lights?.length) {
+    const pts = new Float32Array(d.lights.length * 3);
+    d.lights.forEach(([x, y, h], i) => pts.set([x, heightAt(x, y) + h, -y], i * 3));
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
     const c = document.createElement('canvas'); c.width = c.height = 64; const cx = c.getContext('2d');
     const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,230,180,1)'); gr.addColorStop(0.25, 'rgba(255,200,120,0.6)'); gr.addColorStop(1, 'rgba(255,180,90,0)');
     cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
     city.lamps = new THREE.Points(g, new THREE.PointsMaterial({ size: 5, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
-    scene.add(city.lamps);
+    city.group.add(city.lamps);
   }
 }
 
@@ -254,7 +329,7 @@ function applyLook(look) {
     else m.material = M.roofs;
   }
   if (city.tiles) city.tiles.setEnabled(photo);
-  if (city.surround) city.surround.visible = photo;
+  if (surround) surround.visible = photo || !!city.focus;
   const photoGround = photo;
   for (const k of ['green', 'roadMajor', 'roadMinor', 'walk', 'water']) if (city[k]) city[k].visible = !photoGround;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -262,11 +337,11 @@ function applyLook(look) {
   if (look === 'photoreal' && !post.photoreal) post.photoreal = makePhotorealComposer(renderer, scene, camera);
   if (look === 'cartoon' && !post.cartoon) post.cartoon = makeInkRenderer(renderer, scene, camera);
   for (const g of city.treeGroups) { g.trunk.material = M.trunk; g.crown.material = M.crown; g.crown.geometry = city.crownGeo[look]; }
-  if (look === 'stylized' && !edges) {
-    edges = new THREE.LineSegments(new THREE.EdgesGeometry(city.walls.geometry, 35), new THREE.LineBasicMaterial({ color: 0x2b2f3a, transparent: true, opacity: 0.45 }));
-    scene.add(edges);
+  if (look === 'stylized' && !city.edges) {
+    city.edges = new THREE.LineSegments(new THREE.EdgesGeometry(city.walls.geometry, 35), new THREE.LineBasicMaterial({ color: 0x2b2f3a, transparent: true, opacity: 0.45 }));
+    city.group.add(city.edges);
   }
-  if (edges) edges.visible = look === 'stylized';
+  if (city.edges) city.edges.visible = look === 'stylized';
   renderer.toneMappingExposure = look === 'stylized' ? 1.05 : look === 'photoreal' ? 0.7 : 1;
   sun.shadow.radius = look === 'stylized' ? 1 : 3;
   document.querySelectorAll('#style-seg button').forEach(b => b.classList.toggle('on', b.dataset.style === look));
@@ -424,6 +499,10 @@ function frame(now) {
     if (fly.t >= 1) fly = null;
   }
   controls.update();
+  if (city?.focus) { // in the 1-mile view, don't let the camera wander off the circle
+    const f = city.focus, dx = controls.target.x - f.x, dz = controls.target.z - f.z, dist = Math.hypot(dx, dz), lim = f.r * 0.85;
+    if (dist > lim) { const k = (dist - lim) / dist, sx = -dx * k, sz = -dz * k; controls.target.x += sx; controls.target.z += sz; camera.position.x += sx; camera.position.z += sz; }
+  }
   if (city) {
     windUniforms.uTime.value = t;
     precip.update(t, controls.target.clone().setY(controls.target.y + 150), state.look === 'stylized' || state.look === 'cartoon' ? 'stylized' : 'realistic');
@@ -455,4 +534,4 @@ function frame(now) {
 
 init().catch(e => { console.error(e); $('loading').textContent = 'Failed to load: ' + e.message; });
 frame();
-window.__app = { state, applyLook, updateWeather, camera, controls, renderer, physSky, post, scene, get city() { return city; } };
+window.__app = { cities, switchCity, state, applyLook, updateWeather, camera, controls, renderer, physSky, post, scene, get city() { return city; } };

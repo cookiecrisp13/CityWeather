@@ -32,9 +32,11 @@ For an always-on copy on your home network: `npm start` builds it and serves it 
 - **Look**: switch between realistic and stylized (toon) rendering.
 - **Minimize** (the – button by the title): hide the controls and keep just the weather readout. It remembers your choice.
 - **Go to**: fly to Ballston, Clarendon, Courthouse, Rosslyn, Thomas Jefferson, an overview, or street level. You can also click the place labels.
+- **Thomas Jefferson = light mode**: picking Thomas Jefferson shows only the 1-mile circle around the school (its own small data file, about a quarter of the triangles of the whole map), so it runs much better on slower computers. **Show whole map** at the top brings everything back. The app remembers which one you used last.
+- **Radar** (top right): live NWS radar for about 10 miles around where you're looking, playing the last ~45 minutes as a loop so you can see which way rain is heading. Pause shows the latest scan; ⤢ makes it bigger; – hides it.
 - **Moving around**: drag to move the map, right-drag (or Shift-drag) to rotate and tilt, scroll to zoom. On a phone, one finger moves and two fingers zoom and rotate. **Orient north** (top right) turns the view so north is up, and its needle always shows which way north is.
 - **Try other weather**: preview rain, storm, snow, fog or night no matter what it's doing outside.
-- URL options: `?look=stylized`, `?view=Rosslyn`, `?preset=snow`, `?hour=14` (force the time of day).
+- URL options: `?look=stylized`, `?view=Rosslyn` (`?view=Thomas%20Jefferson` opens the light 1-mile view), `?preset=snow`, `?hour=14` (force the time of day).
 
 Weather refreshes every 10 minutes.
 
@@ -44,6 +46,7 @@ Weather refreshes every 10 minutes.
 
 - **Map**: OpenStreetMap buildings, roads, parks and trees, baked into `public/data/corridor.json`.
 - **Terrain**: Copernicus DEM heights via the Open-Meteo elevation API.
+- **Radar**: NWS NEXRAD super-resolution reflectivity from the Sterling, VA radar (KLWX), as map tiles from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/GIS/ridge.phtml) (falls back to their national mosaic); base map © OpenStreetMap contributors © CARTO.
 - **Weather**: [Open-Meteo](https://open-meteo.com) for current conditions and the hourly forecast; if it's unavailable the app switches to the [National Weather Service API](https://www.weather.gov/documentation/services-web-api) alone. NWS also supplies alerts and forecast wording.
 
 To re-download everything for the area in `tools/bbox.json`:
@@ -55,6 +58,15 @@ tools/fetch-ortho-tiles.sh                          # aerial photo tiles → pub
 node tools/build-full.mjs                           # → public/data/city.json
 ```
 
+The 1-mile Thomas Jefferson area (`tools/bbox-tj.json`) is built the same way into `public/data/tj.json`, sharing the photo tiles:
+
+```bash
+NO_ORTHO=1 tools/fetch-county.sh tj1mi -77.117 38.854 -77.077 38.887
+AREA=tj bash tools/fetch-osm.sh && AREA=tj node tools/build-data.mjs
+AREA=tj tools/fetch-ortho-tiles.sh
+AREA=tj node tools/build-full.mjs
+```
+
 ## Code
 
 - `src/map.js`: turns map data into terrain, buildings, roofs, roads, parks and trees
@@ -62,6 +74,7 @@ node tools/build-full.mjs                           # → public/data/city.json
 - `src/looks.js`: the realistic and stylized materials and colors
 - `src/weather.js`: fetching and normalizing weather, presets, advice text
 - `src/effects.js`: rain, snow, clouds and lightning
+- `src/radar.js`: the radar box
 - `src/sun.js`: sun position for any time
 - `src/main.js`: scene setup, UI, and how weather drives the scene
 

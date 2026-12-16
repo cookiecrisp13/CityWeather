@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export function makeTerrainSampler(data) {
   const { xmin, ymin, xmax, ymax } = data.extent;
   const { nx, ny, h } = data.elevation;
-  const base = Math.min(...h);
+  const base = data.elevation.base ?? Math.min(...h); // a sub-area stores the whole map's zero so heights match
   const at = (i, j) => h[Math.min(ny - 1, Math.max(0, j)) * nx + Math.min(nx - 1, Math.max(0, i))] - base;
   return (x, y) => {
     const fx = ((x - xmin) / (xmax - xmin)) * (nx - 1);
@@ -276,4 +276,71 @@ function inPoly(x, y, p) {
     if ((p[i][1] > y) !== (p[j][1] > y) && x < ((p[j][0] - p[i][0]) * (y - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
   }
   return c;
+}
+
+// ---------- focus area (a circle around one place) ----------
+// Keeps only what lies inside the circle so a small area renders much faster.
+// Buildings must be wholly inside; roads are cut at the edge; parks and water are clipped to it.
+export function subsetData(data, cx, cy, r) {
+  const inR = (x, y, pad = 0) => (x - cx) ** 2 + (y - cy) ** 2 < (r + pad) ** 2;
+  const out = { ...data, buildings: [], roads: [], areas: [], water: [], trees: [], lights: [] };
+  for (const b of data.buildings) if (b.p.every(([x, y]) => inR(x, y))) out.buildings.push(b);
+  for (const rd of data.roads) {
+    let run = [];
+    const flush = () => { if (run.length > 1) out.roads.push({ ...rd, p: run }); run = []; };
+    for (const p of rd.p) { if (inR(p[0], p[1], -(rd.w || 6))) run.push(p); else flush(); }
+    flush();
+  }
+  const circle = Array.from({ length: 96 }, (_, i) => [cx + Math.cos(i / 96 * Math.PI * 2) * r, cy + Math.sin(i / 96 * Math.PI * 2) * r]);
+  for (const a of data.areas) { const p = clipToConvex(a.p, circle); if (p) out.areas.push({ ...a, p }); }
+  for (const w of data.water) { const p = clipToConvex(w, circle); if (p) out.water.push(p); }
+  out.trees = data.trees.filter(([x, y]) => inR(x, y, -3));
+  out.lights = (data.lights || []).filter(([x, y]) => inR(x, y));
+  return out;
+}
+
+// Sutherland–Hodgman: clip a polygon (closed ring, first point repeated) to a convex counter-clockwise polygon.
+function clipToConvex(poly, clip) {
+  let pts = poly.slice(0, -1);
+  for (let i = 0; i < clip.length && pts.length; i++) {
+    const [ax, ay] = clip[i], [bx, by] = clip[(i + 1) % clip.length];
+    const side = ([x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    const next = [];
+    for (let j = 0; j < pts.length; j++) {
+      const p = pts[j], q = pts[(j + 1) % pts.length], sp = side(p), sq = side(q);
+      if (sp >= 0) next.push(p);
+      if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq); next.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+    pts = next;
+  }
+  return pts.length >= 3 ? [...pts, pts[0]] : null;
+}
+
+// A round patch of terrain plus an earth "skirt" around its edge, so the area reads as a tabletop model.
+export function buildFocusTerrain(heightAt, cx, cy, r, bottom = -3) {
+  const rings = 48, seg = 192, pos = [cx, heightAt(cx, cy) - 0.05, -cy], idx = [];
+  for (let i = 1; i <= rings; i++) {
+    const rr = r * i / rings;
+    for (let s = 0; s < seg; s++) {
+      const a = s / seg * Math.PI * 2, x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+      pos.push(x, heightAt(x, y) - 0.05, -y);
+    }
+  }
+  const v = (i, s) => 1 + (i - 1) * seg + (s % seg);
+  for (let s = 0; s < seg; s++) idx.push(0, v(1, s), v(1, s + 1));
+  for (let i = 1; i < rings; i++) for (let s = 0; s < seg; s++) idx.push(v(i, s), v(i + 1, s), v(i + 1, s + 1), v(i, s), v(i + 1, s + 1), v(i, s + 1));
+  const ground = new THREE.BufferGeometry();
+  ground.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  ground.setIndex(idx); ground.computeVertexNormals(); setOrthoUV(ground);
+  // skirt: from the terrain edge down below the surrounding plain
+  const sp = [], si = [];
+  for (let s = 0; s <= seg; s++) {
+    const a = s / seg * Math.PI * 2, x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+    sp.push(x, heightAt(x, y) - 0.05, -y, x, bottom, -y);
+    if (s) { const k = s * 2; si.push(k - 2, k - 1, k, k - 1, k + 1, k); }
+  }
+  const skirt = new THREE.BufferGeometry();
+  skirt.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  skirt.setIndex(si); skirt.computeVertexNormals();
+  return { ground, skirt };
 }

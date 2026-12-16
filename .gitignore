@@ -3,3 +3,5 @@ dist/
 data/tiles/
 *.log
 data/county/
+data/tiles-*/
+data/osm-*.json
