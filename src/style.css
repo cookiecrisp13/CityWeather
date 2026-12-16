@@ -87,7 +87,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; fon
 #radar.min { width: auto; }
 .radar-map { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; background: #1b1f24; }
 .radar-layer { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
-.radar-layer img { position: absolute; width: 256px; height: 256px; max-width: none; user-select: none; }
+.radar-layer img { position: absolute; max-width: none; user-select: none; }
+canvas.radar-layer { width: 100%; height: 100%; }
+.radar-base img { filter: grayscale(1) invert(1) brightness(.8) contrast(1.15); } /* OpenStreetMap, dimmed to a dark map */
 .radar-echo { opacity: 0; transition: opacity .25s; }
 .radar-echo.on { opacity: .85; }
 .radar-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

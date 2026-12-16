@@ -46,7 +46,7 @@ Weather refreshes every 10 minutes.
 
 - **Map**: OpenStreetMap buildings, roads, parks and trees, baked into `public/data/corridor.json`.
 - **Terrain**: Copernicus DEM heights via the Open-Meteo elevation API.
-- **Radar**: NWS NEXRAD super-resolution reflectivity from the Sterling, VA radar (KLWX), as map tiles from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/GIS/ridge.phtml) (falls back to their national mosaic); base map © OpenStreetMap contributors © CARTO.
+- **Radar**: the NWS NEXRAD national reflectivity mosaic (every 5 minutes, plus the previous 45 minutes for the loop) as map tiles from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/docs/nexrad_mosaic); base map from OpenStreetMap's tiles.
 - **Weather**: [Open-Meteo](https://open-meteo.com) for current conditions and the hourly forecast; if it's unavailable the app switches to the [National Weather Service API](https://www.weather.gov/documentation/services-web-api) alone. NWS also supplies alerts and forecast wording.
 
 To re-download everything for the area in `tools/bbox.json`:
