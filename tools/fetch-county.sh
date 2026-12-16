@@ -17,6 +17,7 @@ for L in od_Building_Height_Polygons od_DPR_Tree_Points od_Tree_Canopy_2023_Poly
   done
 done
 rm -f $OUT/page.json
+[ -n "$NO_ORTHO" ] && exit 0  # the tiled photo comes from tools/fetch-ortho-tiles.sh instead
 curl -sf "$U/Imagery/Arlington_2024_3in_Ortho/ImageServer/exportImage?bbox=$B&bboxSR=4326&imageSR=4326&size=4000,4000&format=jpg&compressionQuality=75&f=pjson" -o $OUT/ortho.json
 curl -sf "$(node -e "console.log(require('./$OUT/ortho.json').href)")" -o public/data/$NAME-ortho.jpg
 echo "ortho $(stat -c%s public/data/$NAME-ortho.jpg) bytes"

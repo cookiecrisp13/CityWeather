@@ -13,8 +13,9 @@ function metersTexture(tex, r) {
 }
 
 export class PhotoTiles {
-  constructor({ renderer, scene, data, heightAt, groundMaterial }) {
-    this.scene = scene; this.data = data; this.heightAt = heightAt;
+  // clip = { cx, cy, r }: only show the photo inside this circle (focus mode)
+  constructor({ renderer, scene, data, heightAt, groundMaterial, clip = null }) {
+    this.scene = scene; this.data = data; this.heightAt = heightAt; this.clip = clip; this.groundMaterial = groundMaterial;
     this.loader = new THREE.TextureLoader();
     this.aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const o = data.ortho;
@@ -27,6 +28,7 @@ export class PhotoTiles {
       const key = Math.floor(((t.xmin + t.xmax) / 2 - o.xmin) / tw) + '_' + Math.floor(((t.ymin + t.ymax) / 2 - o.ymin) / th);
       const [i, j] = key.split('_').map(Number);
       const cell = { xmin: o.xmin + i * tw, xmax: o.xmin + (i + 1) * tw, ymin: o.ymin + j * th, ymax: o.ymin + (j + 1) * th };
+      if (clip && Math.hypot(Math.max(cell.xmin - clip.cx, 0, clip.cx - cell.xmax), Math.max(cell.ymin - clip.cy, 0, clip.cy - cell.ymax)) > clip.r) continue;
       this.tiles.set(key, { ...t, key, cell, cx: (cell.xmin + cell.xmax) / 2, cy: (cell.ymin + cell.ymax) / 2, tex: null, loading: false, roofMats: [], patch: null });
     }
     this.enabled = false; this.loadingCount = 0; this.lastCheck = 0;
@@ -42,6 +44,8 @@ export class PhotoTiles {
 
   setEnabled(on) {
     this.enabled = on;
+    // the base ground material is shared between areas: point it at this area's overview photo
+    if (on && this.groundMaterial.map !== this.overview) { this.groundMaterial.map = this.overview; this.groundMaterial.needsUpdate = true; }
     for (const t of this.tiles.values()) if (t.patch) t.patch.visible = on && !!t.tex;
     if (!on) for (const t of this.tiles.values()) this.release(t);
   }
@@ -52,7 +56,9 @@ export class PhotoTiles {
     const c = t.cell, n = 16, geo = new THREE.PlaneGeometry(c.xmax - c.xmin, c.ymax - c.ymin, n, n).rotateX(-Math.PI / 2);
     const pos = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i) + t.cx, y = -pos.getZ(i) + t.cy;
+      let x = pos.getX(i) + t.cx, y = -pos.getZ(i) + t.cy;
+      const c = this.clip, d = c && Math.hypot(x - c.cx, y - c.cy);
+      if (c && d > c.r) { x = c.cx + (x - c.cx) * c.r / d; y = c.cy + (y - c.cy) * c.r / d; } // pull the patch edge onto the circle
       pos.setXYZ(i, x, this.heightAt(x, y) + 0.02, -y); uv.setXY(i, x, y);
     }
     geo.computeVertexNormals();
